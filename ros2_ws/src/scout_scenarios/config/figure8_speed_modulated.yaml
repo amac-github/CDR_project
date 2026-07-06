@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Figure-eight reference with explicit speed modulation on top of the base path progress.
+name: figure8_speed_modulated
+type: figure8_speed_modulated
+duration: 14.0
+params:
+  # Horizontal and vertical half-sizes of the figure-eight.
+  a: 1.4
+  b: 0.9
+  # Base progress rate of the parametric curve.
+  omega: 0.45
+  x0: 0.0
+  y0: 0.0
+  ramp_duration: 1.5
+  # Amplitude of the additional progress modulation.
+  speed_modulation: 0.20
+  # Multiplier relating modulation frequency to scenario duration.
+  modulation_multiplier: 2.0
+  # Half-window used by path projection logic in path-following analyses.
+  projection_half_window: 2.67035375555

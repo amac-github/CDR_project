@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Straight-line scenario with sinusoidal acceleration/deceleration around a positive bias.
+name: straight_accel_decel
+type: straight_accel_decel
+duration: 12.0
+params:
+  # Mean forward speed and oscillatory modulation amplitude.
+  speed_bias: 0.8
+  speed_amplitude: 0.25
+  yaw0: 0.0
+  x0: 0.0
+  y0: 0.0

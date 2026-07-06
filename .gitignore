@@ -1,0 +1,21 @@
+# Cartelle di compilazione ROS2 e altre cartelle 
+build/
+install/
+log/
+analysis_out/
+
+# Cache di python
+__pycache__/
+*.py[cod]
+
+# File di sistema e IDE
+.vscode/
+.DS_Store
+
+# Ignora file temporanei di ROS 2 launch
+launch_params_*
+robot_description_*.yaml
+
+# Ignora file di backup temporanei
+*.bak
+*~

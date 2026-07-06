@@ -1,0 +1,197 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Nominal ScoutMini AgileX parameter set for the Trojnacki plant.
+#
+# Sources used:
+# - official manuals in Datasheets_and_papers/Datasheets
+# - project-level engineering geometry and inertia assumptions documented in this file
+#
+# Philosophy:
+# - keep official datasheet values where they exist
+# - derive the missing dynamic parameters from coherent geometric and physical constraints
+# - keep I_R diagonalized to stay consistent with the planar Trojnacki assembly layer
+
+# This block is documentary: it helps track provenance, assumptions and file identity,
+# but it is not consumed directly by the Python constructors.
+metadata:
+  rover_name: ScoutMini AgileX
+  parameter_set: trojnacki_scoutmini_nominal_v2
+  frame_R_definition: midpoint between the four wheel centers in the wheel axle plane
+  source_files:
+    - Datasheets_and_papers/Datasheets/SCOUT MINI Lite & Pro Manual - SCOUT-MINI-Research-Development-Kit-Manual-EN-V3.0.pdf
+    - Datasheets_and_papers/Datasheets/scout-mini-pro-user-manual-da-generation-robots.pdf
+  notes:
+    - Official manuals do not publish motor electrical constants, tire stiffness, Dugoff coefficients, or the full rigid-body inertia tensor.
+    - Missing values below are engineering estimates chosen to remain physically plausible for the ScoutMini and consistent with the Trojnacki planar model.
+
+# Official brochure/manual values copied in engineering units convenient for the repo.
+# These entries are mostly documentary; the actual model wiring happens later through
+# `constructor_map`, which selectively points to the values it needs.
+official_datasheet:
+  size_xyz_m: [0.627, 0.550, 0.252]
+  wheelbase_m: 0.452
+  track_width_m: 0.450
+  mass_kg: 20.0
+  minimum_ground_clearance_m: 0.107
+  standard_payload_kg: 10.0
+  standard_payload_test_friction_coefficient: 0.5
+  maximum_speed_kph: 20.0
+  maximum_speed_mps: 5.555555555555555
+  maximum_climbing_angle_deg: 30.0
+  minimum_turning_radius_m: 0.0
+  obstacle_surmounting_m: 0.070
+  battery_voltage_V: 24.0
+  battery_capacity_Ah: 15.0
+  encoder_counts_per_rev: 1024
+  drive_mode: 4WD
+  suspension: independent swing arm
+
+derived_geometry:
+  # Geometry used by the Trojnacki code when the manuals do not provide all
+  # wheel-level details explicitly.
+  # Wheel radius and wheel width are not listed in the manuals.
+  # They are project-level engineering geometry assumptions kept consistent with
+  # the official wheelbase/track footprint and with the Trojnacki planar assembly used in the repo.
+  wheel_radius_m: 0.0875
+  wheel_width_m: 0.0800
+  # Canonical wheel order used across the package:
+  # [front_left, front_right, rear_left, rear_right].
+  wheel_positions_R_m:
+    - [0.2260, 0.2250, 0.0]
+    - [0.2260, -0.2250, 0.0]
+    - [-0.2260, 0.2250, 0.0]
+    - [-0.2260, -0.2250, 0.0]
+  wheel_radii_m: [0.0875, 0.0875, 0.0875, 0.0875]
+
+# Parameters mapped into `PlatformDynamics`.
+platform:
+  # m_R is kept equal to the official 20 kg curb mass.
+  m_R_kg: 20.0
+  # Diagonal engineering inertia proxy referred to frame R, chosen to remain
+  # physically plausible for the ScoutMini footprint and consistent with the
+  # planar Trojnacki usage of Eq. (24).
+  I_R_kg_m2:
+    - [0.89663649, 0.0, 0.0]
+    - [0.0, 1.03322259, 0.0]
+    - [0.0, 0.0, 1.29101944]
+  L_m: 0.452
+  W_m: 0.450
+  r_m: 0.0875
+  # For the nominal open-loop and control-design baseline we keep the horizontal CM centered.
+  # The datasheet does not publish x_CM/y_CM, and a centered baseline avoids baking an arbitrary
+  # front/back bias into every controller and open-loop validation scenario.
+  x_CM_m: 0.0
+  y_CM_m: 0.0
+  z_CM_m: 0.080835
+  # Chosen so static radial deflection is about 0.61 mm at 20 kg
+  # and about 0.92 mm at 20 kg plus 10 kg payload.
+  k_r_N_per_m: 80000.0
+  g_mps2: 9.81
+
+# Parameters mapped into `WheelDynamics`.
+wheel:
+  r_i_m: [0.0875, 0.0875, 0.0875, 0.0875]
+  b_m: 0.0800
+  # Solid-cylinder proxy consistent with the assumed wheel radius/width above.
+  I_Wy_kg_m2: 0.003828125
+  # Small rubber rover wheels on hard indoor or compact outdoor terrain.
+  f_r: 0.020
+  # Eq. (22) contact-patch yaw friction coefficient, kept lower than mu_0.
+  mu_k: 0.50
+
+# Parameters mapped into the Dugoff tire model.
+dugoff:
+  # Chosen so that, at nominal per-wheel load, pure longitudinal saturation starts near lambda ~= 0.09
+  # and pure lateral saturation starts near alpha ~= 8.25 deg.
+  C_a_N: 160.0
+  C_b_N: 110.0
+  # mu_0 must exceed tan(30 deg) ~= 0.577 to remain compatible with the datasheet climbing angle.
+  mu_0: 0.65
+  # Chosen so mu_i drops from 0.65 to about 0.55 when V_Si ~= 5 m/s.
+  A_s_s_per_m: 0.03
+
+# Parameters mapped into `DriveUnit`.
+drive_unit:
+  # The manuals mention hub motors but do not publish gearbox ratio or motor constants.
+  # A direct-drive equivalent is therefore used: n = 1.
+  # k_b = k_t = 24 / omega_no_load, with omega_no_load inferred from max speed and wheel radius.
+  R_a_ohm: 1.80
+  L_a_H: 0.015
+  k_b_V_s_per_rad: 0.378
+  k_t_N_m_per_A: 0.378
+  n: 1.0
+  eta_d: 0.95
+
+# Numerical settings for `RoverDynamics` and for the simulation-safe regularized
+# assembly layer. These affect solver robustness, not the physical rover itself.
+runtime:
+  max_iter: 12
+  tol: 1.0e-9
+  # Initial/min/max Levenberg-Marquardt damping for the planar contact closure.
+  lm_mu0: 1.0e-3
+  lm_mu_min: 1.0e-8
+  lm_mu_max: 1.0e6
+  # Finite-difference and slip-regularization thresholds used to avoid singular
+  # behavior near zero slip or near the edge of admissible contact compression.
+  fd_rel_step: 1.0e-6
+  lambda_margin: 1.0e-6
+  alpha_margin: 1.0e-6
+  combined_slip_eps: 1.0e-12
+  contact_deflection_ratio_max: 0.999
+  # Smooth sign gains replace hard sign changes in the robust simulation layer.
+  smooth_sign_gain_platform: 40.0
+  smooth_sign_gain_wheel: 40.0
+  # Engineering regularization floors used only by the simulation-safe assembly layer.
+  lambda_velocity_floor: 0.25
+  alpha_velocity_floor: 0.45
+  slip_speed_fade_floor: 0.08
+
+# Informative derived limits useful for sanity checks and controller design.
+# They are not wired directly into the constructors below.
+operating_limits:
+  supply_voltage_nominal_V: 24.0
+  wheel_omega_no_load_radps_from_datasheet: 63.492063492063494
+  wheel_speed_rpm_at_max_vehicle_speed: 606.3045451119823
+  stall_current_A_at_nominal_voltage: 13.333333333333332
+  stall_wheel_torque_Nm_at_nominal_voltage: 4.787999999999999
+  stall_longitudinal_force_N_per_wheel: 54.72
+
+# This is the actual wiring table consumed by `model_builder.py`.
+# Each dotted path is resolved against this same YAML tree and then passed to the
+# corresponding Python constructor argument.
+constructor_map:
+  kinematics:
+    L: platform.L_m
+    W: platform.W_m
+    wheel_positions_R: derived_geometry.wheel_positions_R_m
+    wheel_radii: derived_geometry.wheel_radii_m
+  dugoff:
+    C_a: dugoff.C_a_N
+    C_b: dugoff.C_b_N
+    mu_0: dugoff.mu_0
+    A_s: dugoff.A_s_s_per_m
+  platform:
+    m_R: platform.m_R_kg
+    I_R: platform.I_R_kg_m2
+    L: platform.L_m
+    W: platform.W_m
+    r: platform.r_m
+    x_CM: platform.x_CM_m
+    y_CM: platform.y_CM_m
+    z_CM: platform.z_CM_m
+    k_r: platform.k_r_N_per_m
+    g: platform.g_mps2
+  wheel:
+    r_i: wheel.r_i_m
+    b: wheel.b_m
+    I_Wy: wheel.I_Wy_kg_m2
+    f_r: wheel.f_r
+    mu_k: wheel.mu_k
+  drive:
+    R_a: drive_unit.R_a_ohm
+    L_a: drive_unit.L_a_H
+    k_b: drive_unit.k_b_V_s_per_rad
+    k_t: drive_unit.k_t_N_m_per_A
+    n: drive_unit.n
+    eta_d: drive_unit.eta_d

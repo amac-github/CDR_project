@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<!--
+Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+No license is granted for use, copying, modification, or distribution without prior written permission.
+-->
+
+<package format="3">
+  <name>scout_model_trojnacki</name>
+  <version>0.0.0</version>
+  <description>TODO: Package description</description>
+  <maintainer email="a.amarieicojocaru@gmail.com">Alexandru Mina Amariei Cojocaru</maintainer>
+  <license>Proprietary</license>
+
+  <buildtool_depend>ament_python</buildtool_depend>
+
+  <depend>rclpy</depend>
+  <depend>scout_interfaces</depend>
+  <depend>geometry_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

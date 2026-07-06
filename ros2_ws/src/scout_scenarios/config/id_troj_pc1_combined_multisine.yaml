@@ -1,0 +1,28 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Trojnacki rover-level identification scenario for PC1 with both common and differential multisines.
+name: id_troj_pc1_combined_multisine
+type: trojnacki_identification_excitation
+duration: 12.0
+params:
+  # Selects the Trojnacki PC1 identification branch.
+  scenario_group: pc1
+  excitation_profile: combined_multisine
+  ramp_duration: 0.5
+  x0: 0.0
+  y0: 0.0
+  yaw0: 0.0
+  # Body-space common/differential bias terms around which the excitation is added.
+  common_bias: 0.45
+  differential_bias: 0.0
+  # Low-frequency common-mode content mainly excites the longitudinal channel.
+  common_components:
+    - {amp: 0.10, freq: 0.14, phase: 0.0}
+    - {amp: 0.07, freq: 0.29, phase: 0.7}
+    - {amp: 0.04, freq: 0.53, phase: -0.5}
+  # Differential-mode content mainly excites yaw/lateral dynamics.
+  differential_components:
+    - {amp: 0.38, freq: 0.18, phase: 0.3}
+    - {amp: 0.24, freq: 0.37, phase: -0.8}
+    - {amp: 0.14, freq: 0.61, phase: 1.2}

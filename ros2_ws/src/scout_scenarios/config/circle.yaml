@@ -1,0 +1,24 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Constant-curvature trajectory used as a smooth body-space tracking reference.
+name: circle
+type: circle
+duration: 12.0
+params:
+  # Geometric circle radius in meters.
+  radius: 1.5
+  # Angular progress rate along the circle [rad/s].
+  omega: 0.35
+  # +1 counterclockwise, -1 clockwise.
+  direction: 1.0
+  center_x: 0.0
+  center_y: 0.0
+  # Initial angular offset on the circle.
+  phase: 0.0
+  # Smooth start-up duration for the quintic time law.
+  ramp_duration: 0.0
+  # When true the common generator scales the path speed to stay within actuation limits.
+  use_governor: false
+  # Safety margin applied by the feasibility governor.
+  feasibility_margin: 0.88

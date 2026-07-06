@@ -1,0 +1,60 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Parametri nominali per il ramo Caracciolo.
+# Le sezioni richieste dal loader sono: vehicle, terrain_nominal, modeling, fl.
+# Il codice deriva poi automaticamente la vista "physical" interna a partire da
+# vehicle + modeling
+vehicle:
+  # Massa totale del rover [kg].
+  mass: 20.0
+  # Momento d'inerzia attorno all'asse z del modello planare [kg m^2].
+  inertia_z: 1.0
+  # Passo totale L = a + b [m]. Nel config fisico interno viene diviso
+  # simmetricamente in semipasso anteriore e posteriore.
+  wheelbase: 0.452
+  # Carreggiata totale [m]. Internamente viene usata la semicarreggiata t = W/2.
+  track_width: 0.450
+  # Raggio nominale ruota [m], usato nelle riduzioni cinematiche e nella
+  # mappatura tra moto del corpo e velocita' angolari ruota.
+  wheel_radius: 0.10
+
+terrain_nominal:
+  # Coefficiente nominale di attrito Coulomb usato dai plant Caracciolo estesi
+  # quando si vogliono includere disturbi resistivi del terreno.
+  # Se posto a 0, il plant nominale ignora questo contributo.
+  terrain_mu: 0.0
+  # Coefficiente nominale di rolling/friction resistance del terreno.
+  # Anche questo, a zero, disattiva il relativo termine resistente nominale.
+  terrain_f_r: 0.0
+  # Accelerazione di gravita' [m/s^2].
+  gravity: 9.81
+
+modeling:
+  # Distanza del punto di look-ahead / punto di output dal centro del rover [m].
+  # Nel ramo Caracciolo l'output e':
+  #   z = [X + d0 cos(theta), Y + d0 sin(theta)]
+  # e il codice impone 0 < d0 < wheelbase/2 per evitare geometrie non valide.
+  d0: 0.12
+
+fl:
+  # Guadagni component-wise della legge di tracking in spazio output.
+  # Ogni coppia corrisponde ai due canali di z = [z_x, z_y].
+  # La jerk reference viene corretta come:
+  #   z_dddd_ref + ka * e_ddot + kv * e_dot + kp * e
+  ka: [8.0, 8.0]
+  kv: [14.0, 14.0]
+  kp: [8.0, 8.0]
+  # Soglia minima di validita' per eta1: vicino a zero la matrice di
+  # disaccoppiamento perde robustezza e il ramo FL diventa mal condizionato.
+  eta1_min: 0.05
+  # Limiti ammessi per l'ingresso virtuale u = [u1, u2].
+  # Sono usati come soglie di ammissibilita'/diagnostica del controller FL.
+  max_virtual_input: [30.0, 30.0]
+  # Soglia massima accettabile per il condition number della matrice di
+  # decoupling: oltre questo valore il problema viene considerato troppo vicino
+  # alla singolarita' numerica.
+  max_condition_number: 100.0
+  # Epsilon di velocita' usato dal reference manager quando deve ricostruire
+  # heading e derivate da una traiettoria quasi ferma.
+  reference_speed_epsilon: 1.0e-4

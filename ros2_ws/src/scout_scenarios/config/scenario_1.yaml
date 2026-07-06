@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Minimal straight-line tracking scenario used as a simple baseline.
+name: scenario_1
+type: straight
+duration: 8.0
+params:
+  # Constant forward speed along yaw0.
+  speed: 0.35
+  yaw0: 0.0
+  x0: 0.0
+  y0: 0.0

@@ -1,0 +1,271 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Profili di gain per i controller del ramo Trojnacki.
+# Ogni chiave top-level e' un profilo caricabile tramite
+# `load_trojnacki_gains_profile(...)`.
+#
+# Struttura concettuale ricorrente dei profili:
+# - loop geometrico esterno: tracking di traiettoria, path following, postura;
+# - loop interno specifico del controller:
+#   joint-PD, computed torque, backstepping o adaptive backstepping;
+# - limiti finali su coppia/tensione.
+
+# Profilo joint-PD del ramo Trojnacki.
+# La prima parte del blocco contiene i gain dell'outer loop geometrico comuni
+# alla generazione del riferimento body:
+# - saturazioni cinematiche `max_vx`, `max_omega`
+# - tracking di traiettoria `lambda_track_*`
+# - path following `k_path_*`
+# - regolazione di postura `posture_*`
+joint_pd_trojnacki:
+  max_vx: 1.2
+  max_omega: 2.8
+  lambda_track_x: 1.6
+  lambda_track_y: 2.2
+  lambda_track_yaw: 4.5
+  k_path_tangent: 1.4
+  k_path_lateral: 2.0
+  k_path_heading: 4.5
+  k_path_progress_correction: 2.0
+  path_speed_epsilon: 0.01
+  posture_lambda: 0.5
+  posture_k1: 1.0
+  posture_k2: 1.0
+  posture_k_yaw: 5.5
+  posture_yaw_blend_radius: 0.5
+  posture_hold_radius: 0.08
+  posture_hold_yaw: 0.08
+  posture_motion_threshold: 1.0e-4
+  # Gain PD sul sottosistema ruota/coppia equivalente:
+  # - `k_joint_theta`: errore di posizione/velocita' ruota virtuale
+  # - `k_joint_omega`: errore di velocita' ruota virtuale
+  k_joint_theta: 10.0
+  k_joint_omega: 4.5
+  # Chiusura finale sul tracking di corrente nei canali attuativi.
+  k_current_tracking: 25.0
+  # Saturazioni fisiche del comando.
+  max_torque: 25.0
+  max_voltage: 24.0
+
+# Profilo computed-torque sul modello Trojnacki.
+# Riusa lo stesso outer loop geometrico del profilo PD ma cambia la legge
+# interna, che compensa dinamica nominale e chiude sugli errori pseudovelocita'/body.
+computed_torque_trojnacki:
+  max_vx: 1.2
+  max_omega: 2.8
+  lambda_track_x: 1.6
+  lambda_track_y: 2.2
+  lambda_track_yaw: 4.5
+  k_path_tangent: 1.4
+  k_path_lateral: 2.0
+  k_path_heading: 4.5
+  k_path_progress_correction: 2.0
+  path_speed_epsilon: 0.01
+  posture_lambda: 0.5
+  posture_k1: 1.0
+  posture_k2: 1.0
+  posture_k_yaw: 5.5
+  posture_yaw_blend_radius: 0.5
+  posture_hold_radius: 0.08
+  posture_hold_yaw: 0.08
+  posture_motion_threshold: 1.0e-4
+  # Gain correttivi del computed torque.
+  k_ct_theta: 10.0
+  k_ct_omega: 5.5
+  # Parametri di attenuazione del canale yaw/heading a bassa velocita'
+  # e in modalita' path.
+  k_ct_theta_speed_epsilon: 1.0
+  k_ct_theta_path_scale: 0.0
+  # Parametri di tenuta finale quando il controller entra in postura terminale.
+  ct_posture_hold_torque_damping: 1.2
+  ct_posture_terminal_hold_radius: 0.05
+  ct_posture_terminal_hold_yaw: 0.15
+  ct_posture_idle_wheel_speed: 0.03
+  ct_posture_idle_current: 0.15
+  # Catena coppia -> corrente -> tensione.
+  k_current_reference: 6.0
+  k_current_tracking: 18.0
+  max_torque: 25.0
+  max_voltage: 24.0
+
+# Profilo backstepping nominale del ramo Trojnacki.
+# Anche qui la parte iniziale e' l'outer loop geometrico; la seconda parte
+# contiene i gain del backstepping sui vari livelli interni.
+backstepping_trojnacki:
+  max_vx: 1.2
+  max_omega: 2.8
+  lambda_track_x: 1.6
+  lambda_track_y: 2.2
+  lambda_track_yaw: 4.5
+  k_path_tangent: 1.4
+  k_path_lateral: 2.0
+  k_path_heading: 4.5
+  k_path_progress_correction: 2.0
+  path_speed_epsilon: 0.01
+  posture_lambda: 0.5
+  posture_k1: 1.0
+  posture_k2: 1.0
+  posture_k_yaw: 5.5
+  posture_yaw_blend_radius: 0.5
+  posture_hold_radius: 0.08
+  posture_hold_yaw: 0.08
+  posture_motion_threshold: 1.0e-4
+  # Gain del design geometrico/backstepping sul canale di tracking pose-body.
+  k_bs_theta: 6.0
+  k_bs_omega: 8.0
+  k_bs_cross: 1.5
+  # Scaling dipendenti dal regime di moto.
+  k_bs_omega_motion_scale: 0.6875
+  k_bs_current_tracking_motion_scale: 0.72
+  # Gain e pesi del sottosistema pseudovelocita' `nu = [v, omega]`.
+  k_bs_nu_v: 4.0
+  k_bs_nu_omega: 6.0
+  p_bs_nu_v: 1.0
+  p_bs_nu_omega: 1.0
+  # Gain e pesi del sottosistema ruota e del tracking di corrente.
+  k_bs_wheel: 7.0
+  p_bs_wheel: 1.0
+  k_bs_current: 22.0
+  p_bs_current: 1.0
+  # Scheduling dei gain wheel/current per postura, traiettoria e path following.
+  k_bs_wheel_posture_scale: 1.0
+  k_bs_wheel_trajectory_scale: 0.95
+  k_bs_wheel_path_scale: 1.0
+  k_bs_current_posture_scale: 1.0
+  k_bs_current_trajectory_scale: 0.95
+  k_bs_current_path_scale: 1.0
+  # Limiti cinematici specifici della postura nel backstepping.
+  bs_posture_max_vx: 1.2
+  bs_posture_max_omega: 2.8
+  # Parametri di scheduling heading/omega per i regimi a bassa velocita' o path.
+  k_bs_theta_speed_epsilon: 1.0
+  k_bs_theta_trajectory_scale: 0.0
+  k_bs_theta_path_scale: 0.0
+  # Filtro/riferimento di corrente e parametri di hold finale.
+  k_bs_current_reference: 6.0
+  bs_posture_hold_torque_damping: 1.2
+  bs_posture_terminal_hold_radius: 0.05
+  bs_posture_terminal_hold_yaw: 0.15
+  bs_posture_idle_wheel_speed: 0.03
+  bs_posture_idle_current: 0.15
+  k_current_tracking: 25.0
+  max_torque: 25.0
+  max_voltage: 24.0
+
+# Profilo adaptive backstepping Trojnacki.
+# La prima parte coincide quasi completamente col profilo backstepping nominale.
+# La seconda parte aggiunge i parametri dell'adattamento e dell'identificazione.
+adaptive_backstepping_trojnacki:
+  max_vx: 1.2
+  max_omega: 2.8
+  lambda_track_x: 1.6
+  lambda_track_y: 2.2
+  lambda_track_yaw: 4.5
+  k_path_tangent: 1.4
+  k_path_lateral: 2.0
+  k_path_heading: 4.5
+  k_path_progress_correction: 2.0
+  path_speed_epsilon: 0.01
+  posture_lambda: 0.5
+  posture_k1: 1.0
+  posture_k2: 1.0
+  posture_k_yaw: 5.5
+  posture_yaw_blend_radius: 0.5
+  posture_hold_radius: 0.08
+  posture_hold_yaw: 0.08
+  posture_motion_threshold: 1.0e-4
+  k_bs_theta: 6.0
+  k_bs_omega: 8.0
+  k_bs_cross: 1.5
+  k_bs_omega_motion_scale: 0.6875
+  k_bs_current_tracking_motion_scale: 0.72
+  k_bs_nu_v: 4.0
+  k_bs_nu_omega: 6.0
+  p_bs_nu_v: 1.0
+  p_bs_nu_omega: 1.0
+  k_bs_wheel: 7.0
+  p_bs_wheel: 1.0
+  k_bs_current: 22.0
+  p_bs_current: 1.0
+  k_bs_wheel_posture_scale: 1.0
+  k_bs_wheel_trajectory_scale: 0.95
+  k_bs_wheel_path_scale: 1.0
+  k_bs_current_posture_scale: 1.0
+  k_bs_current_trajectory_scale: 0.95
+  k_bs_current_path_scale: 1.0
+  bs_posture_max_vx: 1.2
+  bs_posture_max_omega: 2.8
+  k_bs_theta_speed_epsilon: 1.0
+  k_bs_theta_trajectory_scale: 0.0
+  k_bs_theta_path_scale: 0.0
+  k_bs_current_reference: 6.0
+  bs_posture_hold_torque_damping: 1.2
+  bs_posture_terminal_hold_radius: 0.05
+  bs_posture_terminal_hold_yaw: 0.15
+  bs_posture_idle_wheel_speed: 0.03
+  bs_posture_idle_current: 0.15
+  k_current_tracking: 25.0
+  max_torque: 25.0
+  max_voltage: 24.0
+  # Velocita' di adattamento dei parametri meccanici/elettrici principali.
+  gamma_wheel_inertia: 0.25
+  gamma_longitudinal_gain: 0.18
+  gamma_rolling_friction: 0.20
+  gamma_drive_resistance: 0.22
+  gamma_back_emf_gain: 0.18
+  # Parametri specifici delle modalita' di identification excitation:
+  # headroom di tensione, scaling dei canali PC1/PC2 e pesi dei canali secondari.
+  identification_voltage_headroom: 1.00
+  identification_current_gain_pc1_scale: 2.00
+  identification_current_gain_pc2_scale: 1.30
+  identification_wheel_surface_pc1_scale: 1.00
+  identification_wheel_surface_pc1_direct_scale: 0.20
+  identification_wheel_surface_pc2_scale: 0.75
+  identification_secondary_channel_scale: 0.20
+  identification_secondary_channel_scale_pc1: 0.20
+  identification_secondary_channel_scale_pc2: 0.35
+  identification_wheel_integral_pc1_scale: 0.12
+  identification_wheel_integral_pc2_scale: 0.50
+  identification_wheel_integral_limit: 10.0
+  # Sigma-modification / leakage dei parametri adattativi e deadzone sulla
+  # superficie adattativa per evitare drift su errori piccoli.
+  sigma_wheel_inertia: 0.05
+  sigma_longitudinal_gain: 0.02
+  sigma_rolling_friction: 0.03
+  adaptive_surface_deadzone: 0.005
+  # Scale del modello nominale usato come baseline dall'adattatore.
+  nominal_model_wheel_inertia_scale: 0.75
+  nominal_model_longitudinal_gain_scale: 0.90
+  nominal_model_rolling_friction_scale: 1.30
+  nominal_contact_platform_mass_scale: 0.95
+  nominal_contact_platform_kr_scale: 0.95
+  nominal_contact_dugoff_ca_scale: 0.92
+  nominal_contact_dugoff_cb_scale: 0.90
+  nominal_contact_dugoff_mu0_scale: 0.95
+  nominal_model_drive_resistance_scale: 1.00
+  nominal_model_back_emf_gain_scale: 1.00
+  # Inizializzazione delle stime adattative.
+  adaptive_init_wheel_inertia_scale: 0.75
+  adaptive_init_longitudinal_gain_scale: 0.90
+  adaptive_init_rolling_friction_scale: 1.30
+  adaptive_init_drive_resistance_scale: 1.08
+  adaptive_init_back_emf_gain_scale: 0.96
+  # Seed/staging dell'identificazione e scheduling dei gamma per modalita'
+  # posture / trajectory / path.
+  identification_stage2_drive_seed_min_scale: 0.85
+  identification_stage2_drive_seed_max_scale: 1.05
+  adaptive_gamma_posture_scale: 0.0
+  adaptive_gamma_trajectory_scale: 1.0
+  adaptive_gamma_path_scale: 0.75
+  # Vincoli ammissibili sulle stime adattative per mantenere il modello entro
+  # regioni fisicamente plausibili.
+  adaptive_wheel_inertia_min_scale: 0.60
+  adaptive_wheel_inertia_max_scale: 1.60
+  adaptive_longitudinal_gain_min: 0.75
+  adaptive_longitudinal_gain_max: 1.20
+  adaptive_rolling_friction_max_scale: 2.00
+  adaptive_drive_resistance_min_scale: 0.80
+  adaptive_drive_resistance_max_scale: 1.30
+  adaptive_back_emf_gain_min_scale: 0.80
+  adaptive_back_emf_gain_max_scale: 1.20

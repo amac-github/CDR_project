@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Trojnacki wheel-drive bench scenario for PC2 using current-rich reversals.
+name: id_troj_wd_pc2_current_rich_reversal
+type: wheel_bench
+duration: 10.0
+params:
+  task_kind: identification_excitation
+  scenario_group: pc2
+  excitation_profile: wheel_current_rich_reversal
+  profile_omega: 1.05
+  harmonic_multiplier: 2.4
+  ramp_duration: 0.6
+  # Nonzero bias keeps the current channel active even when the oscillatory part crosses zero.
+  wheel_bias: [0.8, 0.8, 0.8, 0.8]
+  wheel_amplitude: [3.0, 3.0, 3.0, 3.0]
+  harmonic_amplitude: [0.9, 0.9, 0.9, 0.9]
+  wheel_phase: [0.2, 0.2, 0.2, 0.2]
+  harmonic_phase: [-0.6, -0.6, -0.6, -0.6]

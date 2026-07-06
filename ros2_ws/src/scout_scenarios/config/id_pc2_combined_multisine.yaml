@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Caracciolo PC2 identification scenario using a combined multisine terrain-excitation profile.
+name: id_pc2_combined_multisine
+type: caracciolo_identification_excitation
+duration: 12.0
+params:
+  scenario_group: pc2
+  excitation_profile: combined_multisine
+  integration_dt: 0.002
+  ramp_duration: 0.5
+  x0: 0.0
+  y0: 0.0
+  yaw0: 0.0
+  eta1_0: 0.6
+  eta2_0: 0.0

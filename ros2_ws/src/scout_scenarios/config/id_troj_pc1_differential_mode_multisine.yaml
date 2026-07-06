@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Trojnacki rover-level identification scenario emphasizing the differential channel for PC1.
+name: id_troj_pc1_differential_mode_multisine
+type: trojnacki_identification_excitation
+duration: 10.0
+params:
+  scenario_group: pc1
+  excitation_profile: differential_mode_multisine
+  ramp_duration: 0.5
+  x0: 0.0
+  y0: 0.0
+  yaw0: 0.0
+  common_bias: 0.42
+  differential_bias: 0.0
+  common_components:
+    - {amp: 0.05, freq: 0.17, phase: 0.0}
+    - {amp: 0.03, freq: 0.31, phase: 0.9}
+  differential_components:
+    - {amp: 0.55, freq: 0.21, phase: 0.0}
+    - {amp: 0.32, freq: 0.43, phase: 1.1}
+    - {amp: 0.18, freq: 0.67, phase: -0.6}

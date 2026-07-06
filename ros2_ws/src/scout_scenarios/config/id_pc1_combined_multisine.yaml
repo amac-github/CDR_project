@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+# Caracciolo PC1 identification scenario driven by the structural-analysis multisine profile.
+name: id_pc1_combined_multisine
+type: caracciolo_identification_excitation
+duration: 12.0
+params:
+  # Selects the inertial-identification branch in the Caracciolo generator.
+  scenario_group: pc1
+  # Name of the excitation profile imported from scout_structural_analysis.
+  excitation_profile: combined_multisine
+  # Internal RK4 step used while integrating the reduced identification state.
+  integration_dt: 0.002
+  ramp_duration: 0.5
+  # Initial reduced state from which the synthetic reference rollout starts.
+  x0: 0.0
+  y0: 0.0
+  yaw0: 0.0
+  eta1_0: 0.6
+  eta2_0: 0.0
