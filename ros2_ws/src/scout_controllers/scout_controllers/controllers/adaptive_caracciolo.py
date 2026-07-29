@@ -3,23 +3,13 @@
 
 from __future__ import annotations
 
-"""Adaptive backstepping controllers for the reduced Caracciolo torque model.
+"""Adaptive backstepping for the reduced Caracciolo torque model.
 
-This file extends the non-adaptive backstepping design with online estimation
-of a reduced parameter vector that stays linear in the control regressor.
-The implementation keeps two parallel views of the same quantities:
-
-- internal adaptive coordinates `pi = [m, J_c, k_mu, k_fr]`
-- physically readable diagnostics such as `terrain_mu = k_mu / m`
-
-The controllers below all share the same plant-facing structure:
-
-1. an outer-loop geometric / posture design produces a body reference
-2. the reduced backstepping law turns that reference into a desired
-   pseudovelocity dynamics
-3. the adaptive regressor converts the reduced command into constrained
-   wheel torques
-4. an adaptation policy updates the parameter estimate online
+The controller estimates the linearly parameterized vector
+``pi = [m, J_c, k_mu, k_fr]`` and reports the corresponding physical terrain
+coefficients. The outer loop generates a body reference, the reduced
+backstepping law defines the pseudovelocity dynamics, and the adaptive
+regressor maps the command to constrained wheel torques.
 """
 
 from typing import Any
@@ -28,22 +18,20 @@ import numpy as np
 
 from scout_controllers.controllers.caracciolo_adaptation_policies import (
     BaseCaraccioloAdaptationPolicy,
-    IdentificationOrientedCaraccioloAdaptationPolicy,
-    TrackingRegularizedCaraccioloAdaptationPolicy,
+    PureGradientCaraccioloAdaptationPolicy,
 )
 from scout_controllers.controllers.backstepping_caracciolo import BacksteppingCaraccioloController
-from scout_controllers.common_math import normalize_angle
+from scout_controllers.gains import require_gain
 from scout_model_caracciolo.control_step import CaraccioloTorqueControlStep
-from scout_model_caracciolo.outputs import lookahead_output, lookahead_velocity
 from scout_model_caracciolo.reference_manager import CaraccioloReferenceSample
 from scout_model_caracciolo.reduced_torque_model_bridge import CaraccioloReducedTorqueModelBridge
 from scout_model_caracciolo.reduction import (
     TerrainDisturbance,
     constrained_dynamics_components,
     constrained_extended_regressor,
-    reduced_dynamics,
     reduced_extended_parameter_vector,
     reduced_inertial_parameter_vector,
+    wheel_contact_velocities,
 )
 from scout_model_caracciolo.state import CaraccioloReducedState
 
@@ -74,9 +62,9 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
 
     _EPS = 1.0e-6
     controller_diagnostics_name = "adaptive_backstepping_caracciolo"
-    adaptation_policy_name = "tracking_regularized"
-    adaptation_mode_code_value = 1.0
-    adaptation_policy_cls: type[BaseCaraccioloAdaptationPolicy] = TrackingRegularizedCaraccioloAdaptationPolicy
+    adaptation_policy_name = "rob2_pure_gradient"
+    adaptation_mode_code_value = 2.0
+    adaptation_policy_cls: type[BaseCaraccioloAdaptationPolicy] = PureGradientCaraccioloAdaptationPolicy
 
     def __init__(self, model: CaraccioloReducedTorqueModelBridge, gains: dict[str, Any] | None = None) -> None:
         super().__init__(model, gains)
@@ -102,8 +90,7 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
 
         terrain_mu_hat0 = float(self.model.config.terrain_nominal.terrain_mu)
         terrain_f_r_hat0 = float(self.model.config.terrain_nominal.terrain_f_r)
-        # Initial estimate is taken from the nominal model, not from the true
-        # plant. This is what the adaptive law has to correct online.
+        # Initialize the estimate from the controller-side nominal model.
         self._parameter_hat0 = reduced_extended_parameter_vector(
             self.model.config,
             terrain_mu=terrain_mu_hat0,
@@ -115,10 +102,51 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
             controller_name=self.controller_diagnostics_name,
         )
         self._parameter_hat = self._adaptation_policy.reset_parameter_hat()
+        # The gradient update is supplemented by a finite-data correction
+        # after the stored reduced-dynamics regression reaches full rank.
+        self._composite_gain = require_gain(
+            self.gains,
+            "composite_gain",
+            self.controller_diagnostics_name,
+        )
+        self._composite_information_threshold = require_gain(
+            self.gains,
+            "composite_information_threshold",
+            self.controller_diagnostics_name,
+        )
+        self._identification_velocity_threshold = require_gain(
+            self.gains,
+            "identification_velocity_threshold",
+            self.controller_diagnostics_name,
+        )
+        nominal_mass = max(float(self._parameter_hat0[0]), 1.0)
+        nominal_jc = max(float(self._parameter_hat0[1]), nominal_mass + 1.0)
+        self._parameter_scale = np.diag(
+            [
+                nominal_mass,
+                nominal_jc,
+                max(0.20 * nominal_mass, 1.0),
+                max(0.05 * nominal_mass, 0.25),
+            ]
+        )
+        self._information_matrix = np.zeros((4, 4), dtype=float)
+        self._information_vector = np.zeros(4, dtype=float)
+        self._previous_identification_state: CaraccioloReducedState | None = None
+        self._previous_torque_cmd: np.ndarray | None = None
+        self._previous_identification_time: float | None = None
+        self._last_composite_target = self._parameter_hat.copy()
+        self._last_information_eigenvalues = np.zeros(4, dtype=float)
 
     def reset(self) -> None:
         super().reset()
         self._parameter_hat = self._adaptation_policy.reset_parameter_hat()
+        self._information_matrix.fill(0.0)
+        self._information_vector.fill(0.0)
+        self._previous_identification_state = None
+        self._previous_torque_cmd = None
+        self._previous_identification_time = None
+        self._last_composite_target = self._parameter_hat.copy()
+        self._last_information_eigenvalues.fill(0.0)
 
     @property
     def parameter_hat(self) -> np.ndarray:
@@ -209,12 +237,7 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         adaptation_surface: np.ndarray,
         lyapunov_gradient: np.ndarray,
     ) -> np.ndarray:
-        """Assemble the theorem-style stabilizing term in reduced coordinates.
-
-        This is the part usually written as `K s - g(e)^T V_e`: a linear
-        backstepping damping on the adaptation surface, corrected by the
-        gradient term inherited from the Lyapunov design.
-        """
+        """Compute the reduced-coordinate term ``K s - g(e)^T V_e``."""
         surface = np.asarray(adaptation_surface, dtype=float).reshape(2)
         return np.array(
             [
@@ -231,7 +254,17 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         dt: float,
         *,
         channel_mask: np.ndarray | None = None,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        composite_parameter_dot: np.ndarray | None = None,
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+    ]:
         """Delegate one adaptation step to the selected policy implementation.
 
         The policy may add practical modifications on top of the ideal
@@ -244,6 +277,7 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
             adaptation_surface=adaptation_surface,
             dt=dt,
             channel_mask=channel_mask,
+            composite_parameter_dot=composite_parameter_dot,
             project_parameter_hat=self._project_parameter_hat,
         )
         self._parameter_hat = step.parameter_hat_next.copy()
@@ -254,7 +288,126 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
             step.projection_active.copy(),
             step.gate_scale.copy(),
             step.leakage.copy(),
+            step.gradient_drive.copy(),
+            step.composite_parameter_dot.copy(),
         )
+
+    def _accumulate_composite_regression(
+        self,
+        car_state: CaraccioloReducedState,
+        time: float,
+    ) -> None:
+        """Store one integral reduced-dynamics regression sample.
+
+        Over the previous integration interval the actual wheel torque was
+        held constant by the simulator.  Integrating
+
+            B_c tau = Y(x, nu_dot) pi
+
+        avoids differentiating noisy pseudo-velocities.  The acceleration
+        columns integrate exactly through ``Delta eta``; the remaining bias
+        and terrain columns are integrated by a trapezoidal rule.  Samples
+        crossing a Coulomb sign discontinuity are discarded because a single
+        endpoint trapezoid is not an exact representation of that switch.
+        """
+        previous = self._previous_identification_state
+        torque = self._previous_torque_cmd
+        previous_time = self._previous_identification_time
+        if previous is None or torque is None or previous_time is None:
+            return
+        interval = float(time) - float(previous_time)
+        if interval <= self._EPS:
+            return
+
+        zero_acceleration = np.zeros(2, dtype=float)
+        y0 = self._adaptation_regressor(previous, zero_acceleration)
+        y1 = self._adaptation_regressor(car_state, zero_acceleration)
+        # The terrain regressor is piecewise constant in contact-velocity
+        # signs.  Do not contaminate the information stack when a sign changes
+        # inside an interval.
+        if not np.allclose(y0[:, 2:], y1[:, 2:], atol=1.0e-12, rtol=0.0):
+            return
+        x0, lateral0 = wheel_contact_velocities(previous, self.model.config)
+        x1, lateral1 = wheel_contact_velocities(car_state, self.model.config)
+        relevant_velocities = np.array(
+            [
+                x0[0],
+                x0[1],
+                lateral0[0],
+                lateral0[2],
+                x1[0],
+                x1[1],
+                lateral1[0],
+                lateral1[2],
+            ],
+            dtype=float,
+        )
+        if float(np.min(np.abs(relevant_velocities))) < self._identification_velocity_threshold:
+            return
+
+        integral_regressor = 0.5 * interval * (y0 + y1)
+        integral_regressor[0, 0] += float(car_state.eta1 - previous.eta1)
+        integral_regressor[1, 1] += float(car_state.eta2 - previous.eta2)
+
+        _mc0, bc0, _hc0 = constrained_dynamics_components(
+            previous,
+            disturbance=TerrainDisturbance(),
+            config=self.model.config,
+        )
+        _mc1, bc1, _hc1 = constrained_dynamics_components(
+            car_state,
+            disturbance=TerrainDisturbance(),
+            config=self.model.config,
+        )
+        integral_torque = 0.5 * interval * ((bc0 @ torque) + (bc1 @ torque))
+
+        phi = (integral_regressor / interval) @ self._parameter_scale
+        output = integral_torque / interval
+        normalizer = max(1.0, float(np.linalg.norm(phi, ord="fro")))
+        phi = phi / normalizer
+        output = output / normalizer
+        self._information_matrix += interval * (phi.T @ phi)
+        self._information_vector += interval * (phi.T @ output)
+        symmetric = 0.5 * (self._information_matrix + self._information_matrix.T)
+        self._last_information_eigenvalues = np.maximum(np.linalg.eigvalsh(symmetric), 0.0)
+
+    def _composite_parameter_correction(
+        self,
+        parameter_hat: np.ndarray,
+        channel_mask: np.ndarray,
+    ) -> np.ndarray:
+        """Return the finite-excitation correction ``k_c(pi_CL-pi_hat)``.
+
+        When the stored scaled Gramian is positive definite, the exact model
+        gives ``pi_CL = pi``.  Adding this correction to the Lyapunov-gradient
+        update contributes a negative-definite parameter-error term and hence
+        upgrades bounded tracking adaptation to actual parameter convergence
+        under interval excitation.
+        """
+        minimum_information = float(np.min(self._last_information_eigenvalues))
+        if minimum_information < self._composite_information_threshold:
+            self._last_composite_target = np.asarray(parameter_hat, dtype=float).copy()
+            return np.zeros(4, dtype=float)
+        symmetric = 0.5 * (self._information_matrix + self._information_matrix.T)
+        try:
+            scaled_target = np.linalg.solve(symmetric, self._information_vector)
+        except np.linalg.LinAlgError:
+            scaled_target = np.linalg.pinv(symmetric, rcond=1.0e-10) @ self._information_vector
+        target = self._parameter_scale @ scaled_target
+        target, _projection = self._project_parameter_hat(target)
+        self._last_composite_target = target.copy()
+        mask = np.clip(np.asarray(channel_mask, dtype=float).reshape(4), 0.0, 1.0)
+        return mask * self._composite_gain * (target - np.asarray(parameter_hat, dtype=float).reshape(4))
+
+    def _remember_identification_command(
+        self,
+        car_state: CaraccioloReducedState,
+        torque_cmd: np.ndarray,
+        time: float,
+    ) -> None:
+        self._previous_identification_state = CaraccioloReducedState.from_vector(car_state.as_vector())
+        self._previous_torque_cmd = np.asarray(torque_cmd, dtype=float).reshape(2).copy()
+        self._previous_identification_time = float(time)
 
     def _project_parameter_hat(self, parameter_hat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Project estimates back to a physically meaningful parameter region.
@@ -304,16 +457,16 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         dt: float,
         t: float,
     ) -> CaraccioloTorqueControlStep:
-        del t
+        t = float(t)
         dt = max(float(dt), self._EPS)
         car_state = CaraccioloReducedState.from_vector(state)
+        self._accumulate_composite_regression(car_state, t)
         car_ref = self._require_caracciolo_reference(reference)
-        # Outer-loop / Lyapunov design: produce reduced-body references and the
-        # bookkeeping data needed by the posture/path branches.
+        # Generate reduced-body references and mode-specific design data.
         body_cmd, body_cmd_dot, pose_error, outer_mode, lyapunov_mode, design_data = self._gamma_design(car_state, car_ref)
 
         # Nominal backstepping design computed with the controller-side model.
-        nominal_tau_cmd, nominal_u_cmd, _u_cmd_nominal_applied, nu_reference, lyapunov_gradient, backstepping_surface = (
+        _, _, _, nu_reference, lyapunov_gradient, _ = (
             self._backstepping_inner_loop(
                 car_state,
                 body_cmd,
@@ -360,8 +513,23 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         # Control regressor is re-evaluated on the command that will actually be
         # converted into constrained torques.
         control_regressor = self._adaptation_regressor(car_state, u_cmd)
-        adaptation_mode_code = np.array([self.adaptation_mode_code_value], dtype=float)
-        identification_channel_mask, identification_channel_code = self._identification_channel_mask_and_code(car_ref)
+        identification_channel_mask, _ = self._identification_channel_mask_and_code(car_ref)
+        composite_parameter_dot = self._composite_parameter_correction(
+            parameter_hat_control,
+            identification_channel_mask,
+        )
+        # The ideal adaptive identity assumes the commanded reduced dynamics is
+        # actually applied.  During the deliberate far-start acquisition the
+        # outer loop and velocity governors are active, so adaptation is held
+        # until the robot is attached to the moving reference.
+        start_delay = float(car_ref.path_data.get("start_delay_s", 0.0))
+        ramp_duration = float(car_ref.path_data.get("ramp_duration_s", 0.0))
+        pose_gate = float(np.linalg.norm(np.asarray(pose_error, dtype=float)[:2])) <= 0.30
+        yaw_gate = abs(float(np.asarray(pose_error, dtype=float)[2])) <= 0.50
+        surface_gate = float(np.linalg.norm(adaptation_surface)) <= 0.65
+        time_gate = t >= start_delay + ramp_duration
+        adaptation_gate = float(time_gate and pose_gate and yaw_gate and surface_gate)
+        gradient_channel_mask = adaptation_gate * identification_channel_mask
 
         # Torque synthesis is linear in the internal parameter estimate:
         # `tau_c = Y(x, u_cmd) * pi_hat`.
@@ -376,244 +544,78 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         if np.isfinite(self.max_torque):
             tau_cmd = np.clip(tau_cmd, -self.max_torque, self.max_torque)
 
-        # Re-run the reduced plant model with the applied torque so diagnostics
-        # can expose the difference between nominal and actually applied `u_cmd`.
-        u_cmd_applied = np.asarray(
-            reduced_dynamics(
-                car_state,
-                tau_cmd,
-                disturbance=TerrainDisturbance(),
-                config=self.model.config,
-            ),
-            dtype=float,
-        )
         (
-            adaptation_channel_drive,
+            adaptation_drive,
             parameter_dot,
             adaptation_normalizer,
-            parameter_projection_active,
-            adaptation_gate_scale,
-            adaptation_leakage_term,
+            projection_active,
+            gate_scale,
+            leakage,
+            gradient_drive,
+            composite_parameter_dot_applied,
         ) = self._update_parameters(
-            adaptation_regressor,
+            control_regressor,
             adaptation_surface,
             dt,
-            channel_mask=identification_channel_mask,
+            channel_mask=gradient_channel_mask,
+            composite_parameter_dot=composite_parameter_dot,
         )
+        self._remember_identification_command(car_state, tau_cmd, t)
 
-        # Wheel-angle diagnostics are carried over for interface compatibility
-        # with the other torque-level controllers in this package.
-        wheel_omega_ref, wheel_alpha_ref = self.model.body_to_wheel_reference(
+        wheel_omega_ref, _ = self.model.body_to_wheel_reference(
             float(body_cmd[0]),
             float(body_cmd[1]),
             float(body_cmd_dot[0]),
             float(body_cmd_dot[1]),
         )
-        wheel_speed_state = self.model.wheel_speed_from_state(state)
-        theta_i = self._update_actual_wheel_positions(wheel_speed_state, dt)
-        theta_ref = self._update_reference_wheel_positions(wheel_omega_ref, dt)
-        e_theta = theta_i - theta_ref
-        e_omega = wheel_speed_state - wheel_omega_ref
-
         tracking_reference = self._tracking_reference_signals(car_state, car_ref, outer_mode)
-        z = lookahead_output(car_state, self.model.config)
-        z_dot = lookahead_velocity(car_state)
-        z_ddot = self._lookahead_acceleration_from_nu_dot(car_state, u_cmd_applied)
-        e = np.asarray(tracking_reference["z"], dtype=float) - z
-        e_dot = np.asarray(tracking_reference["z_dot"], dtype=float) - z_dot
-        e_ddot = np.asarray(tracking_reference["z_ddot"], dtype=float) - z_ddot
-
-        # Diagnostics intentionally expose both internal adaptive coordinates
-        # and physically interpretable aliases so plots/reports can choose the
-        # most readable representation.
-        diagnostics: dict[str, np.ndarray | str | float] = {
-            "controller": self.controller_diagnostics_name,
-            "outer_mode": outer_mode,
-            "pose_error": pose_error.copy(),
-            "joint_error": nu_error.copy(),
-            "tracking_error": nu_error.copy(),
-            "joint_reference": np.concatenate([nu_reference, u_cmd], dtype=float),
-            "body_cmd": body_cmd.copy(),
-            "body_cmd_dot": body_cmd_dot.copy(),
-            "torque_cmd": tau_cmd.copy(),
-            "torque_cmd_nominal": nominal_tau_cmd.copy(),
-            "u_cmd_nominal": nominal_u_cmd.copy(),
-            "u_cmd": u_cmd.copy(),
-            "u_cmd_applied": u_cmd_applied.copy(),
+        diagnostics: dict[str, np.ndarray] = {
             "tracking_reference_pose": tracking_reference["pose"].copy(),
-            "tracking_reference_body": tracking_reference["body"].copy(),
-            "tracking_reference_body_dot": tracking_reference["body_dot"].copy(),
             "tracking_reference_z": tracking_reference["z"].copy(),
-            "tracking_reference_z_dot": tracking_reference["z_dot"].copy(),
-            "tracking_reference_z_ddot": tracking_reference["z_ddot"].copy(),
-            "e_theta": e_theta.copy(),
-            "e_omega": e_omega.copy(),
-            "theta_i": theta_i.copy(),
-            "theta_ref": theta_ref.copy(),
-            "nu_reference": nu_reference.copy(),
-            "nu_reference_dot": nu_reference_dot.copy(),
-            "nu_error": nu_error.copy(),
-            "lyapunov_gradient_term": lyapunov_gradient.copy(),
-            "lyapunov_mode_code": np.array([self._lyapunov_mode_code(lyapunov_mode)], dtype=float),
-            "adaptation_mode_code": adaptation_mode_code.copy(),
-            "adaptation_policy_code": np.array([self.adaptation_mode_code_value], dtype=float),
-            "backstepping_surface": np.asarray(backstepping_surface, dtype=float).copy(),
-            "adaptation_surface": adaptation_surface.copy(),
             "adaptation_regressor": adaptation_regressor.copy(),
-            "control_regressor": control_regressor.copy(),
+            "adaptation_surface": adaptation_surface.copy(),
+            "adaptation_drive": adaptation_drive.copy(),
+            "adaptation_gradient_drive": gradient_drive.copy(),
+            "composite_parameter_dot": composite_parameter_dot_applied.copy(),
+            "composite_parameter_target": self._last_composite_target.copy(),
+            "composite_information_eigenvalues": self._last_information_eigenvalues.copy(),
+            "parameter_dot": parameter_dot.copy(),
+            "adaptation_gate": np.array([adaptation_gate], dtype=float),
             "adaptation_normalizer": adaptation_normalizer.copy(),
-            "adaptation_channel_drive": adaptation_channel_drive.copy(),
-            "adaptation_gate_scale": adaptation_gate_scale.copy(),
-            "adaptation_leakage_term": adaptation_leakage_term.copy(),
-            "adaptation_feedback_term": feedback_term.copy(),
-            "adaptation_channel_mask": identification_channel_mask.copy(),
-            "adaptation_channel_code": np.array([identification_channel_code], dtype=float),
-            "parameter_hat_internal": parameter_hat_control.copy(),
-            "parameter_dot_internal": parameter_dot.copy(),
-            "parameter_hat_next_internal": self._parameter_hat.copy(),
-            "parameter_true_internal": self._parameter_true.copy(),
-            "parameter_projection_active": parameter_projection_active.copy(),
-            "constrained_force_cmd": tau_c_cmd.copy(),
+            "projection_active": projection_active.copy(),
+            "gate_scale": gate_scale.copy(),
+            "leakage": leakage.copy(),
             "mass_hat": np.array([mass_hat_control], dtype=float),
             "jc_hat": np.array([jc_hat_control], dtype=float),
             "terrain_mu_hat": np.array([terrain_mu_hat_control], dtype=float),
             "terrain_f_r_hat": np.array([terrain_f_r_hat_control], dtype=float),
-            "k_mu_hat": np.array([k_mu_hat_control], dtype=float),
-            "k_fr_hat": np.array([k_fr_hat_control], dtype=float),
-            "mass_hat_dot": np.array([parameter_dot[0]], dtype=float),
-            "jc_hat_dot": np.array([parameter_dot[1]], dtype=float),
-            "k_mu_hat_dot": np.array([parameter_dot[2]], dtype=float),
-            "k_fr_hat_dot": np.array([parameter_dot[3]], dtype=float),
             "mass_true": np.array([self._reduced_parameter_true[0]], dtype=float),
             "jc_true": np.array([self._reduced_parameter_true[1]], dtype=float),
             "terrain_mu_true": np.array([float(self.model.terrain_mu)], dtype=float),
             "terrain_f_r_true": np.array([float(self.model.terrain_f_r)], dtype=float),
-            "k_mu_true": np.array([self._terrain_parameter_true[0]], dtype=float),
-            "k_fr_true": np.array([self._terrain_parameter_true[1]], dtype=float),
-            "mass_nominal": np.array([self._reduced_parameter_nominal[0]], dtype=float),
-            "jc_nominal": np.array([self._reduced_parameter_nominal[1]], dtype=float),
-            "terrain_mu_nominal": np.array([float(self.model.config.terrain_nominal.terrain_mu)], dtype=float),
-            "terrain_f_r_nominal": np.array([float(self.model.config.terrain_nominal.terrain_f_r)], dtype=float),
-            "parameter_physical_validity": np.array(
-                [
-                    float(mass_hat_control > self._EPS),
-                    float(jc_hat_control > mass_hat_control + self._EPS),
-                    float(terrain_mu_hat_control >= 0.0),
-                    float(terrain_f_r_hat_control >= 0.0),
-                ],
-                dtype=float,
-            ),
-            "lookahead_error_0": e.copy(),
-            "lookahead_error_1": e_dot.copy(),
-            "lookahead_error_2": e_ddot.copy(),
-            "path_progress_hint": np.array(
-                [float(self._path_progress_hint) if self._path_progress_hint is not None else np.nan],
-                dtype=float,
-            ),
         }
-        diagnostics["adaptation_policy_name"] = self.adaptation_policy_name
-        diagnostics["lyapunov_mode_name"] = lyapunov_mode
-
-        if lyapunov_mode == "posture_lyapunov":
-            diagnostics["posture_rho"] = np.array([float(design_data["rho"])], dtype=float)
-            diagnostics["posture_phi"] = np.array([float(design_data["phi"])], dtype=float)
-            diagnostics["posture_alpha"] = np.array([float(design_data["beta"])], dtype=float)
-            diagnostics["posture_beta"] = np.array([-float(design_data["phi"])], dtype=float)
-            diagnostics["posture_heading_to_target"] = np.array([float(design_data["beta"])], dtype=float)
-            diagnostics["posture_terminal_heading_error"] = np.array([-float(design_data["phi"])], dtype=float)
-            diagnostics["posture_vbar"] = np.array([float(design_data["vbar"])], dtype=float)
-            diagnostics["posture_omega"] = np.array([float(design_data["omega"])], dtype=float)
-            diagnostics["posture_gamma_vbar"] = np.array([float(design_data["gamma_vbar"])], dtype=float)
-            diagnostics["posture_gamma_omega"] = np.array([float(design_data["gamma_omega"])], dtype=float)
-            diagnostics["posture_gamma_vbar_dot"] = np.array([float(design_data["gamma_vbar_dot"])], dtype=float)
-            diagnostics["posture_gamma_omega_dot"] = np.array([float(design_data["gamma_omega_dot"])], dtype=float)
-            diagnostics["posture_lyapunov_terms"] = np.asarray(design_data["lyapunov_terms"], dtype=float).copy()
-            diagnostics["posture_dynamic_error"] = np.asarray(design_data["dynamic_error"], dtype=float).copy()
-            diagnostics["posture_yaw_error"] = np.array(
-                [normalize_angle(float(car_ref.yaw - car_state.theta))],
-                dtype=float,
-            )
-        elif outer_mode.startswith("posture"):
-            rho, phi, alpha, xy_error = self._posture_coordinates(car_state, car_ref)
-            diagnostics["posture_rho"] = np.array([rho], dtype=float)
-            diagnostics["posture_phi"] = np.array([phi], dtype=float)
-            diagnostics["posture_alpha"] = np.array([alpha], dtype=float)
-            diagnostics["posture_yaw_error"] = np.array(
-                [normalize_angle(float(car_ref.yaw - car_state.theta))],
-                dtype=float,
-            )
-            diagnostics["posture_xy_error"] = xy_error.copy()
-
         if outer_mode == "path_generic":
-            projected_point, d1, _d2, _projected_progress = self._project_path_geometry(z, car_ref)
-            tangent_norm = float(np.linalg.norm(d1))
-            path_direction = self._path_direction(car_ref, context="Caracciolo adaptive diagnostics")
-            tangent = (
-                path_direction * np.asarray(d1, dtype=float) / tangent_norm
-                if tangent_norm > 1.0e-9
-                else np.array([np.cos(car_ref.yaw), np.sin(car_ref.yaw)], dtype=float)
-            )
-            normal = np.array([-tangent[1], tangent[0]], dtype=float)
-            delta = np.asarray(projected_point, dtype=float) - z
-            diagnostics["path_tangential_error"] = np.array([float(np.dot(tangent, delta))], dtype=float)
-            diagnostics["path_lateral_error"] = np.array([float(np.dot(normal, delta))], dtype=float)
-            diagnostics["path_heading_error"] = np.array(
-                [normalize_angle(float(np.arctan2(tangent[1], tangent[0]) - car_state.theta))],
-                dtype=float,
-            )
+            diagnostics.update(self._path_frenet_diagnostics())
 
         return CaraccioloTorqueControlStep(
             torque_cmd=tau_cmd.copy(),
-            u_cmd=u_cmd.copy(),
-            wheel_theta_ref=theta_ref.copy(),
             wheel_omega_ref=wheel_omega_ref.copy(),
-            wheel_alpha_ref=wheel_alpha_ref.copy(),
-            body_reference=body_cmd.copy(),
-            body_reference_dot=body_cmd_dot.copy(),
             diagnostics=diagnostics,
         )
 
 
-class AdaptiveTrackingBacksteppingCaraccioloController(_BaseAdaptiveBacksteppingCaraccioloController):
-    """Tracking-oriented adaptive branch with practical robustness add-ons.
 
-    This branch is meant for closed-loop tracking experiments, so its policy
-    may regularize the raw adaptive law with mechanisms such as dead-zones,
-    gating, normalization, and sigma-modification/leakage.
-    """
-
-    controller_diagnostics_name = "adaptive_backstepping_caracciolo_tracking"
-    adaptation_policy_name = "tracking_regularized"
-    adaptation_mode_code_value = 1.0
-    adaptation_policy_cls = TrackingRegularizedCaraccioloAdaptationPolicy
-
-
-class AdaptiveIdentificationBacksteppingCaraccioloController(_BaseAdaptiveBacksteppingCaraccioloController):
-    """Identification-oriented adaptive branch closer to textbook MRAC updates.
-
-    This variant is intended for dedicated excitation experiments where the
-    user wants the parameter channels to move as directly as possible according
-    to the regressor drive `Gamma Y^T s`, without the nominal-attractor
-    leakage used by the tracking-oriented branch.
-    """
-
-    controller_diagnostics_name = "adaptive_backstepping_caracciolo_identification"
-    adaptation_policy_name = "identification_oriented"
-    adaptation_mode_code_value = 2.0
-    adaptation_policy_cls = IdentificationOrientedCaraccioloAdaptationPolicy
-
-    def _identification_channel_mask_and_code(self, reference: CaraccioloReferenceSample) -> tuple[np.ndarray, float]:
-        # Identification batches can isolate the inertial pair `[m, J_c]`
-        # ("pc1") from the terrain pair `[k_mu, k_fr]` ("pc2").
-        group = str(reference.path_data.get("excitation_group", "")).strip().lower()
-        if group == "pc1":
-            return np.array([1.0, 1.0, 0.0, 0.0], dtype=float), 1.0
-        if group == "pc2":
-            return np.array([0.0, 0.0, 1.0, 1.0], dtype=float), 2.0
-        return np.ones(4, dtype=float), 0.0
-
-
-class AdaptiveBacksteppingCaraccioloController(AdaptiveTrackingBacksteppingCaraccioloController):
-    """Backward-compatible alias for the tracking-oriented adaptive branch."""
+class AdaptiveBacksteppingCaraccioloController(_BaseAdaptiveBacksteppingCaraccioloController):
+    """Adaptive backstepping with the pure-gradient law used in the slides."""
 
     controller_diagnostics_name = "adaptive_backstepping_caracciolo"
+    adaptation_policy_name = "rob2_pure_gradient"
+    adaptation_mode_code_value = 2.0
+    adaptation_policy_cls = PureGradientCaraccioloAdaptationPolicy
+
+    def _identification_channel_mask_and_code(
+        self,
+        reference: CaraccioloReferenceSample,
+    ) -> tuple[np.ndarray, float]:
+        del reference
+        return np.ones(4, dtype=float), 0.0

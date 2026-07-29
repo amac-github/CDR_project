@@ -99,12 +99,6 @@ def input_matrix(theta: float, config: CaraccioloConfig | None = None) -> np.nda
     )
 
 
-def constraint_matrix(theta: float, config: CaraccioloConfig | None = None) -> np.ndarray:
-    """Return the Pfaffian nonholonomic constraint row `A(q)`."""
-    cfg = _config(config)
-    return np.array([[-np.sin(theta), np.cos(theta), cfg.physical.d0]], dtype=float)
-
-
 def admissibility_matrix(theta: float, config: CaraccioloConfig | None = None) -> np.ndarray:
     """Return the admissibility map `S(q)` from pseudo-velocities to `q_dot`.
 
@@ -127,15 +121,6 @@ def admissibility_matrix(theta: float, config: CaraccioloConfig | None = None) -
         ],
         dtype=float,
     )
-
-
-def admissible_generalized_velocity(
-    state: CaraccioloReducedState | CaraccioloState | np.ndarray,
-    config: CaraccioloConfig | None = None,
-) -> np.ndarray:
-    """Return the generalized velocity `q_dot` induced by `[eta1, eta2]`."""
-    state = _reduced_state(state)
-    return admissibility_matrix(state.theta, config) @ state.pseudovelocity
 
 
 def admissibility_matrix_dot(
@@ -392,34 +377,6 @@ def constrained_extended_regressor(
     return np.concatenate([inertial, terrain], axis=1)
 
 
-def constrained_force_from_reduced_parameters(
-    state: CaraccioloReducedState | CaraccioloState | np.ndarray,
-    u: np.ndarray,
-    parameters: np.ndarray,
-    config: CaraccioloConfig | None = None,
-) -> np.ndarray:
-    """Evaluate the constrained generalized force `tau_c = Y_c * pi`."""
-
-    regressor = constrained_inertial_regressor(state, u, config=config)
-    params = np.asarray(parameters, dtype=float).reshape(-1)
-    if params.shape[0] != 2:
-        raise ValueError("parameters must contain exactly two elements [m, J_c]")
-    return regressor @ params
-
-
-def wheel_torques_from_reduced_parameters(
-    state: CaraccioloReducedState | CaraccioloState | np.ndarray,
-    u: np.ndarray,
-    parameters: np.ndarray,
-    config: CaraccioloConfig | None = None,
-) -> np.ndarray:
-    """Map reduced constrained parameters `[m, J_c]` to wheel torques."""
-
-    tau_c = constrained_force_from_reduced_parameters(state, u, parameters, config=config)
-    Bc = constrained_input_matrix(state, config=config)
-    return np.linalg.solve(Bc, tau_c)
-
-
 def wheel_contact_velocities(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     config: CaraccioloConfig | None = None,
@@ -562,36 +519,3 @@ def static_feedback_torques_explicit(
     tau1 = -(r * d0 / (2.0 * t)) * yaw_channel + 0.5 * r * longitudinal
     tau2 = +(r * d0 / (2.0 * t)) * yaw_channel + 0.5 * r * longitudinal
     return np.array([tau1, tau2], dtype=float)
-
-
-def reduced_state_derivative(
-    state: CaraccioloReducedState | CaraccioloState | np.ndarray,
-    u: np.ndarray,
-    config: CaraccioloConfig | None = None,
-) -> np.ndarray:
-    """Return the derivative of the reduced 5-state Caracciolo model.
-
-    State ordering:
-
-    `[X, Y, theta, eta1, eta2]`
-
-    Input ordering:
-
-    `[u1, u2] = [eta1_dot, eta2_dot]`
-    """
-    state = _reduced_state(state)
-    cfg = _config(config)
-    u = np.asarray(u, dtype=float).reshape(-1)
-    if u.shape[0] != 2:
-        raise ValueError("u must contain exactly two elements")
-
-    return np.array(
-        [
-            np.cos(state.theta) * state.eta1 - np.sin(state.theta) * state.eta2,
-            np.sin(state.theta) * state.eta1 + np.cos(state.theta) * state.eta2,
-            -state.eta2 / cfg.physical.d0,
-            u[0],
-            u[1],
-        ],
-        dtype=float,
-    )

@@ -1,26 +1,20 @@
 <?xml version="1.0"?>
-<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
-<!--
-Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
-No license is granted for use, copying, modification, or distribution without prior written permission.
--->
-
+<!-- Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+     No license is granted for use, copying, modification, or distribution without prior written permission. -->
 <package format="3">
   <name>scout_structural_analysis</name>
-  <version>0.0.0</version>
-  <description>Structural-analysis tools for the Scout rover Caracciolo branch.</description>
+  <version>1.1.0</version>
+  <description>Nodi ROS 2 per accessibilita, controllabilita e osservabilita dei tre modelli.</description>
   <maintainer email="a.amarieicojocaru@gmail.com">Alexandru Mina Amariei Cojocaru</maintainer>
   <license>Proprietary</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
 
-  <depend>rclpy</depend>
-  <depend>scout_interfaces</depend>
-  <depend>scout_model_caracciolo</depend>
-  <exec_depend>python3-sympy</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>scout_model_caracciolo</exec_depend>
+  <exec_depend>scout_model_trojnacki</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
-
-  <test_depend>python3-pytest</test_depend>
+  <exec_depend>python3-scipy</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>

@@ -1,0 +1,34 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+name: presentation_figure8_pe
+type: figure8
+duration: 56.0
+params:
+  a: 1.4
+  b: 0.9
+  omega: 0.45
+  x0: 0.0
+  y0: 0.0
+  phase: 1.5707963267948966
+  # Eight seconds are reserved for visible acquisition from the distant pose.
+  start_delay: 8.0
+  ramp_duration: 4.0
+  initial_rate_fraction: 0.0
+  projection_half_window: 2.67035375555
+  initial_condition:
+    name: far_adaptive_pe_figure8
+    pose:
+      mode: absolute
+      x: -2.10
+      y: -1.45
+      yaw: 0.35
+    body:
+      mode: absolute
+      v_x: 0.0
+      v_y: 0.0
+      omega_z: 0.0
+    acceleration:
+      mode: absolute
+      a_x: 0.0
+      alpha_z: 0.0

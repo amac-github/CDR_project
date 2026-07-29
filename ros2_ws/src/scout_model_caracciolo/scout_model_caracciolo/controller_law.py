@@ -103,7 +103,7 @@ class CaraccioloTrackingControllerLaw:
         virtual_input = solve_dynamic_feedback(state, jerk_command, self.config)
 
         # Diagnostics are intentionally rich: they let higher-level wrappers,
-        # logs and tests inspect both the reference and the internal tracking
+        # Keep both the reference and the internal tracking quantities explicit.
         # quantities without recomputing them.
         diagnostics = {
             "reference_z": np.asarray(reference.z, dtype=float),

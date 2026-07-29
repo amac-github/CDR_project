@@ -101,7 +101,7 @@ class CaraccioloPlant:
            model;
         3. apply those torques to the actual perturbed reduced plant.
 
-        This is the key mechanism that lets the FL controller be tested under
+        This is the key mechanism that lets the FL controller be simulated under
         plant mismatch without changing its external interface.
         """
         state = state if isinstance(state, CaraccioloState) else CaraccioloState.from_vector(state)
@@ -170,11 +170,6 @@ class CaraccioloPlant:
             dtype=float,
         )
 
-    def step_euler(self, state: CaraccioloState | np.ndarray, control: np.ndarray, dt: float) -> CaraccioloState:
-        """Advance the plant with one explicit Euler step."""
-        state_vec = state.as_vector() if isinstance(state, CaraccioloState) else np.asarray(state, dtype=float).reshape(-1)
-        next_state = state_vec + dt * self.derivative(state_vec, control)
-        return CaraccioloState.from_vector(next_state)
 
     def step_rk4(self, state: CaraccioloState | np.ndarray, control: np.ndarray, dt: float) -> CaraccioloState:
         """Advance the plant with one classical fourth-order Runge-Kutta step."""

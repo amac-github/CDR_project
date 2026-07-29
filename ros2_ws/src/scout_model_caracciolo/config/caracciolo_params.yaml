@@ -1,6 +1,25 @@
 # Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
 # No license is granted for use, copying, modification, or distribution without prior written permission.
 
+# Provenienza dei parametri. Questa sezione e documentaria e non viene letta
+# dal loader numerico. Evita di presentare engineering estimates come dati di
+# targa e chiarisce perche alcuni parametri effettivi differiscono dal modello
+# wheel-by-wheel Trojnacki.
+metadata:
+  model_role: control-oriented reduced Caracciolo model
+  official_datasheet_values:
+    - vehicle.mass
+    - vehicle.wheelbase
+    - vehicle.track_width
+  engineering_effective_parameters:
+    - vehicle.inertia_z
+    - vehicle.wheel_radius
+    - modeling.d0
+  notes:
+    - wheel_radius=0.10 m is an effective radius retained by the reduced control-oriented calibration; it is not claimed to be the measured tire radius.
+    - inertia_z=1.0 kg m^2 is a reduced planar engineering estimate; Trojnacki uses a separate rigid-body inertia proxy for the physics-oriented plant.
+    - numerical performance is compared controller-by-controller within each model; the final cross-model comparison is qualitative, not a ranking based on these non-identical parameterizations.
+
 # Parametri nominali per il ramo Caracciolo.
 # Le sezioni richieste dal loader sono: vehicle, terrain_nominal, modeling, fl.
 # Il codice deriva poi automaticamente la vista "physical" interna a partire da

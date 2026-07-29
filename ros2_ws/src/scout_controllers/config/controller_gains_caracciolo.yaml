@@ -1,176 +1,131 @@
 # Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
 # No license is granted for use, copying, modification, or distribution without prior written permission.
 
-# Profili di gain per i controller del ramo Caracciolo.
-# Il file e' organizzato come mappa di profili caricati tramite
-# `load_gains_profile(...)`: ogni chiave top-level corrisponde al nome logico
-# del controller o del profilo sperimentale.
-#
-# Struttura generale:
-# - `common_outer_loop`: gain condivisi dal loop geometrico esterno
-#   (tracking, path following, posture regulation, saturazioni cinematiche);
-# - profili specifici per i controller torque-level o FL-level.
-#
-# Nota:
-# questi valori non modificano il modello Caracciolo, ma solo il comportamento
-# dei controller del pacchetto `scout_controllers`.
-common_outer_loop: &common_outer_loop
-  # Limite di tensione usato dai controller che producono un comando finale
-  # elettrico o che mantengono compatibilita' con interfacce voltage-based.
+common_outer_loop:
   max_voltage: 24.0
-  # Saturazione della velocita' pseudo-longitudinale `eta1` richiesta dal
-  # loop esterno prima della conversione nei canali interni del controller.
   max_eta1: 1.4
-  # Saturazione sulla yaw-rate/velocita' angolare body di riferimento.
   max_omega: 3.0
-  # Gain del tracking geometrico in coordinate di errore longitudinali,
-  # laterali e di heading per riferimenti di traiettoria.
   lambda_track_x: 4.5
   lambda_track_y: 9.0
   lambda_track_yaw: 6.0
-  # Gain del path following:
-  # - tangential: recupero dell'errore lungo il path
-  # - lateral: conversione errore laterale -> offset di heading
-  # - heading: chiusura sull'errore di orientazione rispetto al path
   k_path_tangent: 1.6
   k_path_lateral: 2.2
   k_path_heading: 5.0
-  # Epsilon usato quando la velocita' di avanzamento del riferimento e'
-  # quasi nulla, per evitare divisioni instabili o heading poco affidabili.
   path_speed_epsilon: 0.001
-  # Gain della regolazione di postura vicino al goal.
-  # `posture_lambda`, `posture_k1`, `posture_k2`, `posture_k_yaw` governano
-  # la convergenza di posizione e orientazione nel regime "go to pose".
-  posture_lambda: 0.5
-  posture_k1: 1.0
-  posture_k2: 1.0
-  posture_k_yaw: 6.0
-  # Raggio entro cui il controllo di postura miscela gradualmente la legge
-  # geometrica con una correzione piu' diretta dello yaw finale.
-  posture_yaw_blend_radius: 0.6
-  # Soglie di "goal reached" per posizione e yaw.
-  posture_hold_radius: 0.08
-  posture_hold_yaw: 0.08
-  # Soglia minima di moto considerato significativo in postura.
-  posture_motion_threshold: 1.0e-4
-
-# Profilo PD sul sottosistema ridotto Caracciolo:
-# il loop esterno genera il riferimento, poi il PD chiude direttamente sulle
-# pseudo-velocita' `eta1`, `eta2`.
+  posture_lambda: 0.7
+  posture_k1: 1.2
+  posture_k2: 2.4
+  posture_hold_radius: 0.02
+  posture_hold_yaw: 0.04
 joint_pd_caracciolo:
-  <<: *common_outer_loop
-  # Gain PD/correzione sulle due pseudo-velocita'.
+  max_voltage: 24.0
+  max_eta1: 1.4
+  max_omega: 3.0
+  lambda_track_x: 4.5
+  lambda_track_y: 9.0
+  lambda_track_yaw: 6.0
+  k_path_tangent: 1.6
+  k_path_lateral: 2.2
+  k_path_heading: 5.0
+  path_speed_epsilon: 0.001
+  posture_lambda: 0.7
+  posture_k1: 1.2
+  posture_k2: 2.4
+  posture_hold_radius: 0.02
+  posture_hold_yaw: 0.04
   k_eta1: 24.0
   k_eta2: 36.0
-  # Saturazione della coppia ruota richiesta dal controller.
   max_torque: 6.0
-
-# Profilo computed-torque sul modello ridotto.
-# I gain `k_ct_*` agiscono sugli errori delle pseudo-velocita' nel comando
-# accelerativo/constrained-input prima della mappa in coppia.
 computed_torque_caracciolo:
-  <<: *common_outer_loop
+  max_voltage: 24.0
+  max_eta1: 1.4
+  max_omega: 3.0
+  lambda_track_x: 4.5
+  lambda_track_y: 9.0
+  lambda_track_yaw: 6.0
+  k_path_tangent: 1.6
+  k_path_lateral: 2.2
+  k_path_heading: 5.0
+  path_speed_epsilon: 0.001
+  posture_lambda: 0.7
+  posture_k1: 1.2
+  posture_k2: 2.4
+  posture_hold_radius: 0.02
+  posture_hold_yaw: 0.04
   k_ct_eta1: 18.0
   k_ct_eta2: 14.0
-  # Valore molto alto: di fatto equivale a nessuna saturazione pratica lato
-  # YAML, lasciando che eventuali limiti vengano gestiti altrove.
   max_torque: 1000000.0
-
-# Profilo backstepping nominale sul ramo ridotto.
-# `k_bs_*` fissano il guadagno di convergenza, `p_bs_*` fissano il peso/
-# scaling della superficie o delle coordinate virtuali del backstepping.
 backstepping_caracciolo:
-  <<: *common_outer_loop
-  k_bs_eta1: 8.0
-  k_bs_eta2: 12.0
-  p_bs_eta1: 1.0
-  p_bs_eta2: 1.0
-  max_torque: 1000000.0
-
-# Profilo base per l'adaptive backstepping in modalita' tracking ordinaria.
-# Riusa i gain nominali del backstepping e aggiunge:
-# - gamma_*: velocita' di adattamento dei parametri stimati
-# - sigma_*: leakage / sigma-modification per evitare drift dei parametri
-# - adaptive_surface_deadzone: zona morta sull'errore adattativo
-adaptive_backstepping_caracciolo_tracking: &adaptive_backstepping_caracciolo_tracking
-  <<: *common_outer_loop
-  k_bs_eta1: 8.0
-  k_bs_eta2: 12.0
-  p_bs_eta1: 1.0
-  p_bs_eta2: 1.0
-  max_torque: 1000000.0
-  gamma_mass: 12.0
-  gamma_jc: 3.0
-  gamma_k_mu: 1.5
-  gamma_k_fr: 0.75
-  adaptive_surface_deadzone: 0.05
-  sigma_mass: 1.0
-  sigma_jc: 0.2
-  sigma_k_mu: 0.15
-  sigma_k_fr: 0.1
-
-# Alias del profilo tracking come profilo adaptive di default.
-adaptive_backstepping_caracciolo:
-  <<: *adaptive_backstepping_caracciolo_tracking
-
-# Profilo adaptive orientato piu' all'identificazione dei parametri che al solo
-# tracking: gamma molto piu' aggressivi e leakage/deadzone disattivati.
-adaptive_backstepping_caracciolo_identification:
-  <<: *common_outer_loop
-  k_bs_eta1: 8.0
-  k_bs_eta2: 12.0
-  p_bs_eta1: 1.0
-  p_bs_eta2: 1.0
-  max_torque: 1000000.0
-  gamma_mass: 1500.0
-  gamma_jc: 25000.0
-  gamma_k_mu: 1.5
-  gamma_k_fr: 0.75
-  adaptive_surface_deadzone: 0.0
-  sigma_mass: 0.0
-  sigma_jc: 0.0
-  sigma_k_mu: 0.0
-  sigma_k_fr: 0.0
-
-# Profilo del controller di feedback linearization sul plant esteso Caracciolo.
-# Qui il controller non produce direttamente coppie, ma un ingresso virtuale
-# compatibile con la dynamic extension e con le regole di validita' FL.
-feedback_linearization_caracciolo:
-  # Limite di tensione/interfaccia mantenuto per compatibilita' di pipeline.
   max_voltage: 24.0
-  # Gain della regolazione di postura nel ramo FL.
-  k_posture_rho: 1.2
-  k_posture_heading: 5.5
-  k_posture_yaw: 7.5
-  # Gain dei tre canali interni del fallback/regolatore locale FL:
-  # - eta1
-  # - xi
-  # - eta2
-  k_eta1: 8.0
-  k_xi: 10.0
-  k_eta2: 10.0
-  # Parametri del governor che riduce il comando vicino alle condizioni
-  # di singolarita' della FL o di cattivo condizionamento numerico.
+  max_eta1: 1.4
+  max_omega: 3.0
+  lambda_track_x: 4.5
+  lambda_track_y: 9.0
+  lambda_track_yaw: 6.0
+  k_path_tangent: 1.6
+  k_path_lateral: 2.2
+  k_path_heading: 5.0
+  path_speed_epsilon: 0.001
+  posture_lambda: 0.7
+  posture_k1: 1.2
+  posture_k2: 2.4
+  posture_hold_radius: 0.02
+  posture_hold_yaw: 0.04
+  k_bs_eta1: 8.0
+  k_bs_eta2: 12.0
+  p_bs_eta1: 1.0
+  p_bs_eta2: 1.0
+  max_torque: 1000000.0
+adaptive_backstepping_caracciolo:
+  max_voltage: 24.0
+  max_eta1: 1.4
+  max_omega: 3.0
+  lambda_track_x: 4.5
+  lambda_track_y: 9.0
+  lambda_track_yaw: 6.0
+  k_path_tangent: 1.6
+  k_path_lateral: 2.2
+  k_path_heading: 5.0
+  path_speed_epsilon: 0.001
+  posture_lambda: 0.7
+  posture_k1: 1.2
+  posture_k2: 2.4
+  posture_hold_radius: 0.02
+  posture_hold_yaw: 0.04
+  k_bs_eta1: 8.0
+  k_bs_eta2: 12.0
+  p_bs_eta1: 1.0
+  p_bs_eta2: 1.0
+  max_torque: 1000000.0
+  # Lyapunov-gradient gains: deliberately moderate because parameter
+  # convergence is completed by the finite-excitation composite term below.
+  gamma_mass: 0.0135
+  gamma_jc: 2.25
+  gamma_k_mu: 0.18
+  gamma_k_fr: 0.12
+  composite_gain: 1.5
+  composite_information_threshold: 1.0e-5
+  identification_velocity_threshold: 0.005
+feedback_linearization_caracciolo:
+  max_voltage: 24.0
+  posture_lambda: 0.5
+  posture_k1: 1.6
+  posture_k2: 2.5
+  posture_hold_radius: 0.025
+  posture_hold_yaw: 0.025
+  posture_max_eta1: 1.0
+  posture_max_omega: 3.0
+  k_posture_eta1: 14.0
+  k_posture_xi: 8.0
+  k_posture_eta2: 8.0
   governor_eta1_soft: 0.15
   governor_condition_soft: 50.0
-  governor_scale_min: 0.00005
-  # Gain del fallback generico quando l'inversione FL esatta non e' affidabile.
+  governor_scale_min: 5.0e-05
   fallback_eta1_gain: 4.0
   fallback_xi_gain: 8.0
   fallback_eta2_gain: 6.0
-  # Parametri specifici del fallback in modalita' path-following:
-  # definiscono un floor/cap/margine per eta1 e i gain del recupero.
   path_fallback_eta1_floor: 0.16
   path_fallback_eta1_margin: 0.12
   path_fallback_eta1_cap: 0.35
   path_fallback_eta1_gain: 8.0
   path_fallback_xi_gain: 12.0
-  # Soglie di commutazione tra tracking e postura nel ramo FL.
-  posture_switch_radius: 0.20
-  posture_switch_yaw: 0.15
-  posture_stop_radius: 0.05
-  posture_stop_yaw: 0.05
-  # Limiti cinematici usati nel bootstrap/posture fallback per evitare richieste
-  # troppo aggressive durante l'uscita dalla regione singolare.
-  posture_bootstrap_max_v: 0.8
-  posture_bootstrap_max_omega: 3.0

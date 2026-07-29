@@ -22,7 +22,19 @@ import numpy as np
 
 from scout_controllers.common_math import normalize_angle
 from scout_controllers.gains import require_gain
-from scout_model_caracciolo.outputs import lookahead_output, lookahead_velocity
+from scout_controllers.path_frenet import (
+    ContinuousPathProjector,
+    PathProjection,
+    compute_frenet_errors,
+    evaluate_path_geometry,
+    frenet_diagnostics,
+)
+from scout_controllers.controllers.polar_posture import (
+    PolarPostureController,
+    PolarPostureGains,
+    PolarPostureResult,
+)
+from scout_model_caracciolo.outputs import lookahead_output
 from scout_model_caracciolo.reference_manager import CaraccioloReferenceManager, CaraccioloReferenceSample
 from scout_model_caracciolo.state import CaraccioloReducedState, CaraccioloState
 
@@ -64,49 +76,39 @@ class CaraccioloGeometricOuterLoopBase:
         self.k_path_lateral = require_gain(self.gains, "k_path_lateral", controller_name)
         self.k_path_heading = require_gain(self.gains, "k_path_heading", controller_name)
         self.path_speed_epsilon = require_gain(self.gains, "path_speed_epsilon", controller_name)
-        # Posture-regulation gains near terminal goals / hold references.
+        # One shared rob2 polar posture law is used by both Caracciolo and
+        # Trojnacki.  In this branch it acts on the unicycle-equivalent point D;
+        # its target is obtained from the desired chassis pose.
         self.posture_lambda = require_gain(self.gains, "posture_lambda", controller_name)
         self.posture_k1 = require_gain(self.gains, "posture_k1", controller_name)
         self.posture_k2 = require_gain(self.gains, "posture_k2", controller_name)
-        self.posture_k_yaw = require_gain(self.gains, "posture_k_yaw", controller_name)
-        self.posture_yaw_blend_radius = require_gain(self.gains, "posture_yaw_blend_radius", controller_name)
         self.posture_hold_radius = require_gain(self.gains, "posture_hold_radius", controller_name)
         self.posture_hold_yaw = require_gain(self.gains, "posture_hold_yaw", controller_name)
-        self.posture_motion_threshold = require_gain(self.gains, "posture_motion_threshold", controller_name)
-        self._wheel_theta = np.zeros(4, dtype=float)
-        self._wheel_theta_ref = np.zeros(4, dtype=float)
-        self._prev_wheel_omega: np.ndarray | None = None
-        self._prev_wheel_omega_ref: np.ndarray | None = None
-        self._prev_posture_body_cmd: np.ndarray | None = None
+        self._polar_posture = PolarPostureController(
+            PolarPostureGains(
+                k1=self.posture_k1,
+                k2=self.posture_k2,
+                lambda2=self.posture_lambda,
+                hold_radius=self.posture_hold_radius,
+                hold_yaw=self.posture_hold_yaw,
+                max_v=self.max_eta1,
+                max_omega=self.max_omega,
+            )
+        )
         self._path_progress_hint: float | None = None
+        self._path_projector = ContinuousPathProjector()
+        self._last_path_projection: PathProjection | None = None
+        self._last_path_frenet = None
 
     def reset(self) -> None:
         """Reset reference-manager and controller-side integration buffers."""
         self.reference_manager.reset()
-        self._wheel_theta.fill(0.0)
-        self._wheel_theta_ref.fill(0.0)
-        self._prev_wheel_omega = None
-        self._prev_wheel_omega_ref = None
-        self._prev_posture_body_cmd = None
         self._path_progress_hint = None
+        self._path_projector.reset()
+        self._last_path_projection = None
+        self._last_path_frenet = None
 
-    def _update_actual_wheel_positions(self, omega_i: np.ndarray, dt: float) -> np.ndarray:
-        """Integrate measured wheel speeds into wheel angles with trapezoidal integration."""
-        dt = max(float(dt), 1.0e-6)
-        omega_i = np.asarray(omega_i, dtype=float)
-        if self._prev_wheel_omega is not None:
-            self._wheel_theta = self._wheel_theta + 0.5 * dt * (self._prev_wheel_omega + omega_i)
-        self._prev_wheel_omega = omega_i.copy()
-        return self._wheel_theta.copy()
 
-    def _update_reference_wheel_positions(self, omega_ref: np.ndarray, dt: float) -> np.ndarray:
-        """Integrate reference wheel speeds into reference wheel angles."""
-        dt = max(float(dt), 1.0e-6)
-        omega_ref = np.asarray(omega_ref, dtype=float)
-        if self._prev_wheel_omega_ref is not None:
-            self._wheel_theta_ref = self._wheel_theta_ref + 0.5 * dt * (self._prev_wheel_omega_ref + omega_ref)
-        self._prev_wheel_omega_ref = omega_ref.copy()
-        return self._wheel_theta_ref.copy()
 
     @staticmethod
     def _sinc(x: float) -> float:
@@ -124,16 +126,6 @@ class CaraccioloGeometricOuterLoopBase:
             return -x / 3.0
         return float((x * np.cos(x) - np.sin(x)) / (x * x))
 
-    @staticmethod
-    def _wrap_to_near(angle: float, target: float) -> float:
-        """Wrap `angle` by multiples of `2*pi` so it stays near `target`."""
-        angle = float(angle)
-        target = float(target)
-        while angle - target > np.pi:
-            angle -= 2.0 * np.pi
-        while angle - target < -np.pi:
-            angle += 2.0 * np.pi
-        return angle
 
     @staticmethod
     def _require_path_value(path_data: dict[str, Any], key: str, *, context: str) -> Any:
@@ -149,26 +141,6 @@ class CaraccioloGeometricOuterLoopBase:
             raise TypeError("Caracciolo controllers require a CaraccioloReferenceSample")
         return reference
 
-    @staticmethod
-    def _body_frame_pose_error(
-        car_state: CaraccioloKinematicState,
-        x_ref: float,
-        y_ref: float,
-        yaw_ref: float,
-    ) -> np.ndarray:
-        """Pose error expressed in the robot body frame.
-
-        The result is `[e_x_body, e_y_body, e_yaw]`, which is the natural
-        coordinate set used by the geometric tracking laws below.
-        """
-        dx = float(x_ref - car_state.X)
-        dy = float(y_ref - car_state.Y)
-        c = float(np.cos(car_state.theta))
-        s = float(np.sin(car_state.theta))
-        e1 = c * dx + s * dy
-        e2 = -s * dx + c * dy
-        e3 = normalize_angle(yaw_ref - car_state.theta)
-        return np.array([e1, e2, e3], dtype=float)
 
     def _lookahead_state(self, car_state: CaraccioloKinematicState) -> tuple[np.ndarray, float, float]:
         """Return look-ahead output position and equivalent body signals.
@@ -199,18 +171,6 @@ class CaraccioloGeometricOuterLoopBase:
         e3 = normalize_angle(float(yaw_ref) - float(car_state.theta))
         return np.array([e1, e2, e3], dtype=float)
 
-    def _tracking_error_rates(
-        self,
-        car_state: CaraccioloKinematicState,
-        reference: CaraccioloReferenceSample,
-        pose_error: np.ndarray,
-    ) -> np.ndarray:
-        """Convenience wrapper using the body reference stored in the sample."""
-        return self._tracking_error_rates_from_signals(
-            car_state,
-            pose_error,
-            np.array([reference.v_x, reference.omega_z], dtype=float),
-        )
 
     def _tracking_error_rates_from_signals(
         self,
@@ -381,34 +341,6 @@ class CaraccioloGeometricOuterLoopBase:
         d3 = np.array([direction * radius * s, -direction * radius * c], dtype=float)
         return point, d1, d2, d3
 
-    @staticmethod
-    def _path_body_kinematics(
-        d1: np.ndarray,
-        d2: np.ndarray,
-        progress_rate: float,
-        progress_accel: float,
-    ) -> tuple[np.ndarray, np.ndarray, float, float, float, float]:
-        """Convert path derivatives into body-meaningful kinematic signals.
-
-        From the path derivatives with respect to progress, this helper derives
-        the output velocity/acceleration together with tangent heading, scalar
-        speed, yaw rate along the path, and tangential acceleration.
-        """
-        z_dot = np.asarray(d1, dtype=float) * float(progress_rate)
-        z_ddot = np.asarray(d2, dtype=float) * float(progress_rate) ** 2 + np.asarray(d1, dtype=float) * float(
-            progress_accel
-        )
-        speed = float(np.linalg.norm(z_dot))
-        tangent_norm = float(np.linalg.norm(d1))
-        if speed > 1.0e-9:
-            tangent_heading = float(np.arctan2(z_dot[1], z_dot[0]))
-            omega_path = float((z_dot[0] * z_ddot[1] - z_dot[1] * z_ddot[0]) / max(speed * speed, 1.0e-9))
-            path_accel = float(np.dot(z_dot, z_ddot) / max(speed, 1.0e-9))
-        else:
-            tangent_heading = float(np.arctan2(d1[1], d1[0])) if tangent_norm > 1.0e-9 else 0.0
-            omega_path = 0.0
-            path_accel = 0.0
-        return z_dot, z_ddot, tangent_heading, speed, omega_path, path_accel
 
     @staticmethod
     def _cross2(a: np.ndarray, b: np.ndarray) -> float:
@@ -430,42 +362,19 @@ class CaraccioloGeometricOuterLoopBase:
         projected progress.
         """
         z_now, _, _ = self._lookahead_state(car_state)
-        projected_point, _d1_projection, _d2_projection, projected_progress = self._project_path_geometry(z_now, reference)
-        del projected_point, _d1_projection, _d2_projection
+        _, _, _, projected_progress = self._project_path_geometry(z_now, reference)
+        if self._last_path_projection is None:
+            raise RuntimeError("Caracciolo path projection was not stored")
+        self._last_path_frenet = compute_frenet_errors(
+            z_now, car_state.theta, self._last_path_projection, reference.path_data
+        )
 
         path_data = reference.path_data
-        path_kind = str(self._require_path_value(path_data, "path_kind", context="Caracciolo projected path reference"))
-        if path_kind == "circle":
-            center_x = float(self._require_path_value(path_data, "center_x", context="Caracciolo projected circle path"))
-            center_y = float(self._require_path_value(path_data, "center_y", context="Caracciolo projected circle path"))
-            radius = max(
-                float(self._require_path_value(path_data, "radius", context="Caracciolo projected circle path")),
-                1.0e-9,
-            )
-            direction = float(self._require_path_value(path_data, "direction", context="Caracciolo projected circle path"))
-            phase = float(self._require_path_value(path_data, "phase", context="Caracciolo projected circle path"))
-            angle = phase + direction * projected_progress
-            z_ref, d1, d2, d3 = self._circle_geometry_with_third_derivative(
-                angle,
-                center_x=center_x,
-                center_y=center_y,
-                radius=radius,
-                direction=direction,
-            )
-        elif path_kind == "figure8":
-            a = float(self._require_path_value(path_data, "a", context="Caracciolo projected figure8 path"))
-            b = float(self._require_path_value(path_data, "b", context="Caracciolo projected figure8 path"))
-            x0 = float(self._require_path_value(path_data, "x0", context="Caracciolo projected figure8 path"))
-            y0 = float(self._require_path_value(path_data, "y0", context="Caracciolo projected figure8 path"))
-            z_ref, d1, d2, d3 = self._figure8_geometry_with_third_derivative(
-                projected_progress,
-                a=a,
-                b=b,
-                x0=x0,
-                y0=y0,
-            )
-        else:
-            raise ValueError(f"Unsupported projected Caracciolo path kind: {path_kind!r}")
+        geometry = evaluate_path_geometry(path_data, projected_progress)
+        z_ref = geometry.point
+        d1 = geometry.d1
+        d2 = geometry.d2
+        d3 = geometry.d3
 
         progress_rate = float(self._require_path_value(path_data, "progress_rate", context="Caracciolo projected path rate"))
         progress_accel = float(path_data.get("progress_accel", 0.0))
@@ -537,80 +446,32 @@ class CaraccioloGeometricOuterLoopBase:
         z: np.ndarray,
         reference: CaraccioloReferenceSample,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-        """Project the current look-ahead point onto the commanded path geometry."""
-        path_kind = str(self._require_path_value(reference.path_data, "path_kind", context="Caracciolo path projection"))
-
-        if path_kind == "circle":
-            center_x = float(self._require_path_value(reference.path_data, "center_x", context="Caracciolo circle path"))
-            center_y = float(self._require_path_value(reference.path_data, "center_y", context="Caracciolo circle path"))
-            radius = max(float(self._require_path_value(reference.path_data, "radius", context="Caracciolo circle path")), 1.0e-9)
-            direction = float(self._require_path_value(reference.path_data, "direction", context="Caracciolo circle path"))
-            phase = float(self._require_path_value(reference.path_data, "phase", context="Caracciolo circle path"))
-            nominal_progress = float(self._require_path_value(reference.path_data, "progress", context="Caracciolo circle path"))
-            delta = np.asarray(z, dtype=float) - np.array([center_x, center_y], dtype=float)
-            if float(np.linalg.norm(delta)) <= 1.0e-9:
-                angle = phase + direction * nominal_progress
-            else:
-                # For a circle the closest progress can be recovered directly
-                # from the polar angle around the center.
-                raw_angle = float(np.arctan2(delta[1], delta[0]))
-                nominal_angle = phase + direction * nominal_progress
-                angle = self._wrap_to_near(raw_angle, nominal_angle)
-            projected_progress = direction * (angle - phase)
-            self._path_progress_hint = projected_progress
-            point, d1, d2 = self._circle_geometry(
-                angle,
-                center_x=center_x,
-                center_y=center_y,
-                radius=radius,
-                direction=direction,
-            )
-            return point, d1, d2, projected_progress
-
-        if path_kind == "figure8":
-            a = float(self._require_path_value(reference.path_data, "a", context="Caracciolo figure8 path"))
-            b = float(self._require_path_value(reference.path_data, "b", context="Caracciolo figure8 path"))
-            x0 = float(self._require_path_value(reference.path_data, "x0", context="Caracciolo figure8 path"))
-            y0 = float(self._require_path_value(reference.path_data, "y0", context="Caracciolo figure8 path"))
-            reference_progress = float(self._require_path_value(reference.path_data, "progress", context="Caracciolo figure8 path"))
-            progress_seed = self._path_progress_hint
-            half_window = float(
+        """Project the look-ahead point with the shared continuous projector."""
+        projection = self._path_projector.project(
+            np.asarray(z, dtype=float),
+            reference.path_data,
+            nominal_progress=float(
                 self._require_path_value(
                     reference.path_data,
-                    "projection_half_window",
-                    context="Caracciolo figure8 path",
+                    "progress",
+                    context="Caracciolo path projection",
                 )
-            )
-            half_window = min(max(half_window, 0.2 * np.pi), np.pi - 1.0e-3)
-            if progress_seed is None or abs(float(progress_seed) - reference_progress) > half_window:
-                progress_seed = reference_progress
-            center = float(progress_seed)
-            # The figure-eight path is not globally one-to-one in progress, so
-            # we search locally around a seeded progress and refine it.
-            samples = np.linspace(center - half_window, center + half_window, 721)
-            best_progress = reference_progress
-            best_distance = float("inf")
-            for progress in samples:
-                point, _, _ = self._figure8_geometry(progress, a=a, b=b, x0=x0, y0=y0)
-                distance = float(np.sum((point - z) ** 2))
-                if distance < best_distance:
-                    best_distance = distance
-                    best_progress = float(progress)
-            refine_window = min(0.5, 0.5 * half_window)
-            for _ in range(4):
-                samples = np.linspace(best_progress - refine_window, best_progress + refine_window, 121)
-                for progress in samples:
-                    point, _, _ = self._figure8_geometry(progress, a=a, b=b, x0=x0, y0=y0)
-                    distance = float(np.sum((point - z) ** 2))
-                    if distance < best_distance:
-                        best_distance = distance
-                        best_progress = float(progress)
-                refine_window *= 0.25
-            self._path_progress_hint = best_progress
-            point, d1, d2 = self._figure8_geometry(best_progress, a=a, b=b, x0=x0, y0=y0)
-            return point, d1, d2, best_progress
+            ),
+        )
+        self._last_path_projection = projection
+        self._path_progress_hint = projection.progress
+        return (
+            projection.point.copy(),
+            projection.d1.copy(),
+            projection.d2.copy(),
+            projection.progress,
+        )
 
-        raise ValueError(f"Unsupported Caracciolo path kind: {path_kind!r}")
+    def _path_frenet_diagnostics(self) -> dict[str, np.ndarray]:
+        """Return the common projection/Frenet diagnostics for the last path step."""
+        if self._last_path_projection is None or self._last_path_frenet is None:
+            return {}
+        return frenet_diagnostics(self._last_path_frenet, self._last_path_projection)
 
     def _path_body_command(
         self,
@@ -625,28 +486,21 @@ class CaraccioloGeometricOuterLoopBase:
         - heading stabilization around the desired path heading.
         """
         z, v, omega = self._lookahead_state(car_state)
-        projected_point, d1, d2, projected_progress = self._project_path_geometry(z, reference)
-        tangent_norm = float(np.linalg.norm(d1))
-        if tangent_norm > 1.0e-9:
-            tangent = np.asarray(d1, dtype=float) / tangent_norm
-        else:
-            tangent = np.array([np.cos(reference.yaw), np.sin(reference.yaw)], dtype=float)
-        path_direction = self._path_direction(reference, context="Caracciolo path command")
-        tangent = path_direction * tangent
-        normal = np.array([-tangent[1], tangent[0]], dtype=float)
-        tangent_heading = float(np.arctan2(tangent[1], tangent[0]))
+        projected_point, _d1, _d2, projected_progress = self._project_path_geometry(z, reference)
+        if self._last_path_projection is None:
+            raise RuntimeError("Caracciolo path projection was not stored")
+        frenet = compute_frenet_errors(z, car_state.theta, self._last_path_projection, reference.path_data)
+        self._last_path_frenet = frenet
+        tangent_heading = frenet.tangent_heading
         nominal_speed = max(abs(float(reference.v_x)), self.path_speed_epsilon)
         nominal_accel = float(reference.a_x)
-        curvature_base = float((d1[0] * d2[1] - d1[1] * d2[0]) / max(tangent_norm**3, 1.0e-9))
-        curvature = path_direction * curvature_base
-        omega_path = curvature * nominal_speed
+        omega_path = frenet.curvature * nominal_speed
 
-        # Errors expressed in the Frenet-like frame attached to the projected
-        # path point: tangent direction + left normal direction.
-        delta = np.asarray(projected_point, dtype=float) - z
-        tangential_error = float(np.dot(tangent, delta))
-        lateral_error = float(np.dot(normal, delta))
-        tangent_heading_error = normalize_angle(tangent_heading - float(car_state.theta))
+        # Common signed Frenet errors. Positive cross-track error means that
+        # the path lies to the left of the controlled look-ahead point.
+        tangential_error = frenet.tangential_error
+        lateral_error = frenet.cross_track_error
+        tangent_heading_error = frenet.heading_error
         tangential_error_dot = omega_path * lateral_error + nominal_speed - v * np.cos(tangent_heading_error)
         lateral_error_dot = -omega_path * tangential_error + v * np.sin(tangent_heading_error)
 
@@ -733,73 +587,50 @@ class CaraccioloGeometricOuterLoopBase:
 
         return self._projected_path_tracking_reference(car_state, reference)
 
-    def _posture_coordinates(
+    def _polar_posture_result(
         self,
         car_state: CaraccioloKinematicState,
         reference: CaraccioloReferenceSample,
-    ) -> tuple[float, float, float, np.ndarray]:
-        """Polar posture coordinates built around the look-ahead point.
+    ) -> PolarPostureResult:
+        """Evaluate the shared rob2 law on Caracciolo's unicycle point ``D``.
 
-        `rho` is the distance to the goal output, `alpha` is the heading from
-        the robot to the goal, and `beta` is the terminal yaw mismatch once the
-        line-of-sight has been reached.
+        Under the operational constraint, the chassis centre has a lateral
+        velocity component ``eta2`` and is therefore *not* an exact unicycle
+        point.  The look-ahead point
+
+        ``D = [X + d0 cos(theta), Y + d0 sin(theta)]``
+
+        instead satisfies ``D_dot = eta1 [cos(theta), sin(theta)]`` and
+        ``theta_dot = -eta2/d0``.  Applying the polar law to ``D`` is thus the
+        mathematically exact Caracciolo counterpart of applying it to the
+        chassis centre in the nominal Trojnacki kinematics.  The desired
+        ``D`` pose is derived from the desired chassis pose, so reaching
+        ``(D_d, theta_d)`` also reaches ``(X_d, Y_d, theta_d)``.
         """
-        z, _, _ = self._lookahead_state(car_state)
-        dx = float(reference.z[0] - z[0])
-        dy = float(reference.z[1] - z[1])
-        rho = float(np.hypot(dx, dy))
-        gamma = float(np.arctan2(dy, dx)) if rho > 1.0e-9 else float(reference.yaw)
-        alpha = normalize_angle(gamma - float(car_state.theta))
-        beta = normalize_angle(float(reference.yaw) - gamma)
-        c = float(np.cos(car_state.theta))
-        s = float(np.sin(car_state.theta))
-        x_err = c * dx + s * dy
-        y_err = -s * dx + c * dy
-        return rho, beta, alpha, np.array([x_err, y_err], dtype=float)
+        d0 = float(self.model.config.physical.d0)
+        z, _z_dot, _z_ddot = self._lookahead_state(car_state)
+        return self._polar_posture.evaluate(
+            np.array([z[0], z[1], car_state.theta], dtype=float),
+            np.array([reference.z[0], reference.z[1], reference.yaw], dtype=float),
+            np.array([car_state.eta1, -car_state.eta2 / max(d0, 1.0e-9)], dtype=float),
+        )
+
 
     def _posture_body_command(
         self,
         car_state: CaraccioloKinematicState,
         reference: CaraccioloReferenceSample,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, str]:
-        """Terminal posture regulation branch for quasi-static posture tasks."""
-        rho, phi, alpha, _xy_error = self._posture_coordinates(car_state, reference)
-        yaw_error = normalize_angle(float(reference.yaw - car_state.theta))
-        pose_error = self._lookahead_body_error(car_state, reference.z, reference.yaw)
-        if rho <= self.posture_hold_radius and abs(yaw_error) <= self.posture_hold_yaw:
-            # Inside the terminal tolerance we explicitly hold zero command.
-            return np.zeros(2, dtype=float), np.zeros(2, dtype=float), pose_error, "posture_hold"
-
-        # Classical polar posture regulation: forward motion is tied to the
-        # distance-to-go, while yaw control combines pointing-to-target and
-        # terminal-heading objectives.
-        v_cmd = self.posture_k1 * rho * np.cos(alpha)
-        omega_geom = self.posture_k_yaw * alpha - self.posture_lambda * phi
-        # Near the goal we smoothly blend from "point to target" geometry to a
-        # pure terminal-yaw correction, avoiding abrupt heading flips.
-        blend = float(
-            np.clip(
-                1.0 - rho / max(self.posture_yaw_blend_radius, 1.0e-9),
-                0.0,
-                1.0,
-            )
-        )
-        omega_cmd = (1.0 - blend) * omega_geom + blend * self.posture_k_yaw * yaw_error
-
-        body_cmd = np.array([v_cmd, omega_cmd], dtype=float)
-        body_cmd_dot = np.zeros(2, dtype=float)
-        return body_cmd, body_cmd_dot, pose_error, "posture_regulation"
-
-    def _posture_reference_is_dynamic(self, reference: CaraccioloReferenceSample) -> bool:
-        """Detect whether a posture-tagged reference is actually moving."""
-        threshold = max(self.posture_motion_threshold, 1.0e-9)
+        """Return the unique rob2 polar posture command for Caracciolo."""
+        result = self._polar_posture_result(car_state, reference)
+        mode = "posture_hold" if result.held else "posture_regulation"
         return (
-            abs(float(reference.v_x)) > threshold
-            or abs(float(reference.omega_z)) > threshold
-            or abs(float(reference.a_x)) > threshold
-            or abs(float(reference.alpha_z)) > threshold
-            or float(np.linalg.norm(np.asarray(reference.z_dot, dtype=float))) > threshold
+            result.body_command.copy(),
+            result.body_command_dot.copy(),
+            result.body_pose_error.copy(),
+            mode,
         )
+
 
     def _outer_loop_command(
         self,
@@ -809,17 +640,12 @@ class CaraccioloGeometricOuterLoopBase:
         """Select the appropriate outer-loop branch and enforce command bounds.
 
         Branch selection is task-driven:
-        - `posture_tracking` for moving posture-tagged references,
-        - `posture_regulation` / `posture_hold` for terminal posture commands,
+        - the unique polar law for a fixed posture goal,
         - `path_generic` for path following,
         - `trajectory` for ordinary moving references.
         """
         if "task_kind" in reference.path_data and reference.path_data["task_kind"] == "posture":
-            if self._posture_reference_is_dynamic(reference):
-                body_cmd, body_cmd_dot, pose_error, _ = self._trajectory_body_command(car_state, reference)
-                mode = "posture_tracking"
-            else:
-                body_cmd, body_cmd_dot, pose_error, mode = self._posture_body_command(car_state, reference)
+            body_cmd, body_cmd_dot, pose_error, mode = self._posture_body_command(car_state, reference)
         elif str(reference.reference_mode) == "path":
             body_cmd, body_cmd_dot, pose_error, mode = self._path_body_command(car_state, reference)
         else:

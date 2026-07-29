@@ -7,26 +7,24 @@ package_name = "scout_structural_analysis"
 
 setup(
     name=package_name,
-    version="0.0.0",
-    packages=find_packages(exclude=["test"]),
+    version="1.1.0",
+    packages=find_packages(),
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    maintainer="alex",
+    maintainer="Alex",
     maintainer_email="a.amarieicojocaru@gmail.com",
-    description="Structural-analysis tools for the Scout rover Caracciolo and Trojnacki branches.",
+    description="Nodi ROS 2 per l'analisi strutturale dei tre modelli.",
     license="Proprietary",
-    extras_require={"test": ["pytest"]},
     entry_points={
         "console_scripts": [
-            "structural_node = scout_structural_analysis.structural_node:main",
-            "caracciolo_structural_plot_report = scout_structural_analysis.caracciolo_structural_plot_report:main",
-            "caracciolo_identifiability_plot_report = scout_structural_analysis.caracciolo_identifiability_plot_report:main",
-            "caracciolo_pc2_plot_report = scout_structural_analysis.caracciolo_pc2_plot_report:main",
-            "trojnacki_structural_plot_report = scout_structural_analysis.trojnacki_structural_plot_report:main",
-        ],
+            "analisi_uniciclo = scout_structural_analysis.uniciclo_node:main",
+            "analisi_caracciolo = scout_structural_analysis.caracciolo_node:main",
+            "analisi_trojnacki = scout_structural_analysis.trojnacki_node:main",
+            "genera_report_strutturale = scout_structural_analysis.report_node:main",
+        ]
     },
 )

@@ -22,10 +22,8 @@ from typing import Any
 import numpy as np
 
 from scout_controllers.controllers.caracciolo_geometric_outer_loop import CaraccioloGeometricOuterLoopBase
-from scout_controllers.common_math import normalize_angle
 from scout_controllers.gains import require_gain
 from scout_model_caracciolo.control_step import CaraccioloTorqueControlStep
-from scout_model_caracciolo.outputs import lookahead_output, lookahead_velocity
 from scout_model_caracciolo.reduced_torque_model_bridge import CaraccioloReducedTorqueModelBridge
 from scout_model_caracciolo.reference_manager import CaraccioloReferenceSample
 from scout_model_caracciolo.reduction import (
@@ -65,7 +63,7 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
     def _yaw_potential_scale(self, outer_mode: str) -> float:
         """Select the yaw-potential scaling used by the generic Lyapunov term."""
         if outer_mode.startswith("posture"):
-            return 1.0 / max(self.posture_k_yaw, 1.0e-9)
+            return max(self.posture_lambda, 1.0e-9)
         return 1.0 / max(self.lambda_track_y, 1.0e-9)
 
     def _generic_lyapunov_gradient_term(self, pose_error: np.ndarray, outer_mode: str) -> np.ndarray:
@@ -84,47 +82,6 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
             dtype=float,
         )
 
-    @staticmethod
-    def _sinc(angle: float) -> float:
-        """Numerically stable `sin(angle) / angle` for the posture branch."""
-        if abs(angle) < 1.0e-4:
-            angle2 = angle * angle
-            return 1.0 - angle2 / 6.0 + (angle2 * angle2) / 120.0
-        return float(np.sin(angle) / angle)
-
-    @staticmethod
-    def _sinc_derivative(angle: float) -> float:
-        """Derivative of `sinc(angle)` with a small-angle expansion near zero."""
-        if abs(angle) < 1.0e-4:
-            angle2 = angle * angle
-            return -angle / 3.0 + (angle * angle2) / 30.0
-        return float((angle * np.cos(angle) - np.sin(angle)) / (angle * angle))
-
-    def _posture_backstepping_coordinates(
-        self,
-        car_state: CaraccioloReducedState,
-        reference: CaraccioloReferenceSample,
-    ) -> tuple[float, float, float, np.ndarray]:
-        """Posture-error polar coordinates used by the theorem-level branch.
-
-        The internal convention follows the branch derivation:
-        - `rho`: distance to the look-ahead goal
-        - `beta`: heading-to-target term
-        - `phi`: terminal-heading mismatch term
-        """
-        # Polar coordinates of the lookahead-point posture error.
-        # We keep the internal convention (phi, beta) used by the theorem-level
-        # branch and expose standard aliases in diagnostics later on.
-        z = lookahead_output(car_state, self.model.config)
-        dx = float(reference.z[0] - z[0])
-        dy = float(reference.z[1] - z[1])
-        rho = float(np.hypot(dx, dy))
-        gamma = float(np.arctan2(dy, dx)) if rho > 1.0e-9 else float(reference.yaw)
-        beta = normalize_angle(gamma - float(car_state.theta))
-        phi = normalize_angle(gamma - float(reference.yaw))
-        pose_error = self._lookahead_body_error(car_state, reference.z, reference.yaw)
-        return rho, phi, beta, pose_error
-
     def _trajectory_backstepping_design(
         self,
         car_state: CaraccioloReducedState,
@@ -139,97 +96,60 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
         car_state: CaraccioloReducedState,
         reference: CaraccioloReferenceSample,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, str, str, dict[str, Any]]:
-        """Theorem-level posture backstepping design in polar look-ahead coordinates.
+        """Use the shared rob2 polar outer law for dynamic backstepping.
 
-        This branch does not merely reuse the generic trajectory law. Instead,
-        it builds the posture-specific virtual references and Lyapunov terms
-        that appear in the dedicated backstepping derivation.
+        The posture geometry is evaluated at the chassis centre, exactly as in
+        the Trojnacki branch.  Only the model-specific map from [v, omega] to
+        the reduced Caracciolo coordinates differs.
         """
-        rho, phi, beta, pose_error = self._posture_backstepping_coordinates(car_state, reference)
-        rho_safe = max(rho, 1.0e-9)
+        result = self._polar_posture_result(car_state, reference)
         d0 = float(self.model.config.physical.d0)
-        lambda_posture = max(float(self.posture_lambda), 1.0e-9)
-        eta1 = float(car_state.eta1)
-        omega = -float(car_state.eta2) / max(d0, 1.0e-9)
-        vbar = eta1 / rho_safe
-
-        # Kinematics of the polar posture coordinates.
-        rho_dot = -eta1 * np.cos(beta)
-        phi_dot = np.sin(beta) * vbar
-        beta_dot = np.sin(beta) * vbar - omega
-
-        sinc_beta = self._sinc(beta)
-        sinc_beta_prime = self._sinc_derivative(beta)
-        gamma_vbar = float(np.cos(beta))
-        gamma_vbar_dot = float(-np.sin(beta) * beta_dot)
-
-        # `gamma_omega` is the theorem-level stabilizing yaw/curvature-like
-        # virtual control law associated with the posture manifold.
-        sigma = float(sinc_beta * np.cos(beta))
-        sigma_prime = float(sinc_beta_prime * np.cos(beta) - sinc_beta * np.sin(beta))
-        aux = float(phi / lambda_posture + beta)
-        aux_dot = float(phi_dot / lambda_posture + beta_dot)
-        gamma_omega = float(aux * sigma + beta)
-        gamma_omega_dot = float(aux_dot * sigma + aux * sigma_prime * beta_dot + beta_dot)
-
-        eta1_des = float(rho * gamma_vbar)
-        eta1_des_dot = float(rho_dot * gamma_vbar + rho * gamma_vbar_dot)
-        # `dynamic_error` compares the actual normalized motion to the
-        # theorem-level virtual reference.
-        dynamic_error = np.array(
-            [
-                gamma_vbar - vbar,
-                gamma_omega - omega,
-            ],
+        nu_reference = np.array(
+            [result.body_command[0], -d0 * result.body_command[1]],
             dtype=float,
         )
-        # Lyapunov gradient term expressed directly in the reduced coordinates
-        # `nu = [eta1, eta2]`.
+        nu_actual = np.array([car_state.eta1, car_state.eta2], dtype=float)
+        # V_dot = g_v eta1 + g_omega omega, omega = -eta2 / d0.
         lyapunov_gradient_nu = np.array(
             [
-                -rho * gamma_vbar + (phi + lambda_posture * beta) * np.sin(beta) / rho_safe,
-                lambda_posture * beta / max(d0, 1.0e-9),
+                result.lyapunov_gradient_body[0],
+                -result.lyapunov_gradient_body[1] / max(d0, 1.0e-9),
             ],
             dtype=float,
         )
-
         return (
-            np.array([eta1_des, gamma_omega], dtype=float),
-            np.array([eta1_des_dot, gamma_omega_dot], dtype=float),
-            pose_error,
-            "posture_regulation",
+            result.body_command.copy(),
+            result.body_command_dot.copy(),
+            result.body_pose_error.copy(),
+            "posture_hold" if result.held else "posture_regulation",
             "posture_lyapunov",
             {
-                "rho": rho,
-                "phi": phi,
-                "beta": beta,
-                "rho_dot": rho_dot,
-                "phi_dot": phi_dot,
-                "beta_dot": beta_dot,
-                "vbar": vbar,
-                "omega": omega,
-                "gamma_vbar": gamma_vbar,
-                "gamma_omega": gamma_omega,
-                "gamma_vbar_dot": gamma_vbar_dot,
-                "gamma_omega_dot": gamma_omega_dot,
-                "nu_reference": np.array([eta1_des, -d0 * gamma_omega], dtype=float),
-                "dynamic_error": dynamic_error,
+                "rho": result.rho,
+                "phi": result.phi,
+                "alpha": result.alpha,
+                "beta": result.beta,
+                "gamma": result.gamma,
+                "rho_dot": result.rho_dot,
+                "phi_dot": result.phi_dot,
+                "alpha_dot": result.alpha_dot,
+                "vbar": result.w_command,
+                "omega": -float(car_state.eta2) / max(d0, 1.0e-9),
+                "gamma_vbar": result.w_command,
+                "gamma_omega": float(result.body_command[1]),
+                "gamma_vbar_dot": (
+                    float(result.body_command_dot[0]) / max(result.rho, 1.0e-9)
+                    - result.w_command * result.rho_dot / max(result.rho, 1.0e-9)
+                    if result.rho > 1.0e-9 else 0.0
+                ),
+                "gamma_omega_dot": float(result.body_command_dot[1]),
+                "nu_reference": nu_reference,
+                "dynamic_error": nu_reference - nu_actual,
                 "lyapunov_gradient_nu": lyapunov_gradient_nu,
-                "lyapunov_gradient": np.array(
-                    [
-                        -(phi + lambda_posture * beta) * np.sin(beta),
-                        lambda_posture * beta,
-                    ],
-                    dtype=float,
-                ),
-                "lyapunov_terms": np.array(
-                    [
-                        0.5 * rho * rho,
-                        0.5 * phi * phi,
-                        0.5 * lambda_posture * beta * beta,
-                    ],
-                    dtype=float,
-                ),
+                "lyapunov_gradient": result.lyapunov_gradient_body.copy(),
+                "lyapunov_terms": result.lyapunov_terms.copy(),
+                "lyapunov_value": result.lyapunov_value,
+                "lyapunov_dot_nominal": result.lyapunov_dot_nominal,
+                "polar_result": result,
             },
         )
 
@@ -258,22 +178,11 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, str, str, dict[str, Any]]:
         """Select the backstepping outer design appropriate to the current task."""
         if "task_kind" in reference.path_data and reference.path_data["task_kind"] == "posture":
-            if self._posture_reference_is_dynamic(reference):
-                body_cmd, body_cmd_dot, pose_error, _mode, _lyap, design_data = self._trajectory_backstepping_design(car_state, reference)
-                return body_cmd, body_cmd_dot, pose_error, "posture_tracking", "trajectory_lyapunov", design_data
             return self._posture_regulation_backstepping_design(car_state, reference)
         if str(reference.reference_mode) == "path":
             return self._path_backstepping_design(car_state, reference)
         return self._trajectory_backstepping_design(car_state, reference)
 
-    @staticmethod
-    def _lyapunov_mode_code(lyapunov_mode: str) -> float:
-        """Compact numeric code used in diagnostics/logging."""
-        codes = {
-            "trajectory_lyapunov": 1.0,
-            "posture_lyapunov": 2.0,
-        }
-        return float(codes[lyapunov_mode])
 
     def _backstepping_inner_loop(
         self,
@@ -346,21 +255,6 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
         )
         return tau_cmd, u_cmd, u_cmd_applied, nu_des, lyapunov_gradient, -nu_error
 
-    def _lookahead_acceleration_from_nu_dot(
-        self,
-        car_state: CaraccioloReducedState,
-        nu_dot: np.ndarray,
-    ) -> np.ndarray:
-        """Map reduced-channel accelerations to look-ahead output acceleration."""
-        d0 = float(self.model.config.physical.d0)
-        coupling = (float(car_state.eta1) * float(car_state.eta2)) / max(d0, 1.0e-9)
-        return np.array(
-            [
-                np.cos(car_state.theta) * float(nu_dot[0]) + np.sin(car_state.theta) * coupling,
-                np.sin(car_state.theta) * float(nu_dot[0]) - np.cos(car_state.theta) * coupling,
-            ],
-            dtype=float,
-        )
 
     def update(
         self,
@@ -379,7 +273,7 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
         body_cmd, body_cmd_dot, pose_error, outer_mode, lyapunov_mode, design_data = self._gamma_design(car_state, car_ref)
 
         # Inner backstepping step on the reduced constrained dynamics.
-        tau_cmd, u_cmd, u_cmd_applied, nu_reference, lyapunov_gradient, backstepping_surface = self._backstepping_inner_loop(
+        tau_cmd, _, _, _, _, _ = self._backstepping_inner_loop(
             car_state,
             body_cmd,
             body_cmd_dot,
@@ -388,125 +282,22 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
             lyapunov_mode,
             design_data,
         )
-        nu_error = nu_reference - np.array([float(car_state.eta1), float(car_state.eta2)], dtype=float)
-
-        wheel_omega_ref, wheel_alpha_ref = self.model.body_to_wheel_reference(
+        wheel_omega_ref, _ = self.model.body_to_wheel_reference(
             float(body_cmd[0]),
             float(body_cmd[1]),
             float(body_cmd_dot[0]),
             float(body_cmd_dot[1]),
         )
-        wheel_speed_state = self.model.wheel_speed_from_state(state)
-        theta_i = self._update_actual_wheel_positions(wheel_speed_state, dt)
-        theta_ref = self._update_reference_wheel_positions(wheel_omega_ref, dt)
-        e_theta = theta_i - theta_ref
-        e_omega = wheel_speed_state - wheel_omega_ref
-
-        # Diagnostics are logged in the look-ahead output space because that is
-        # the task space stabilized by the outer loop.
         tracking_reference = self._tracking_reference_signals(car_state, car_ref, outer_mode)
-        z = lookahead_output(car_state, self.model.config)
-        z_dot = lookahead_velocity(car_state)
-        z_ddot = self._lookahead_acceleration_from_nu_dot(car_state, u_cmd_applied)
-        e = np.asarray(tracking_reference["z"], dtype=float) - z
-        e_dot = np.asarray(tracking_reference["z_dot"], dtype=float) - z_dot
-        e_ddot = np.asarray(tracking_reference["z_ddot"], dtype=float) - z_ddot
-
-        diagnostics: dict[str, np.ndarray | str] = {
-            "controller": "backstepping_caracciolo",
-            "outer_mode": outer_mode,
-            "pose_error": pose_error.copy(),
-            "joint_error": nu_error.copy(),
-            "tracking_error": nu_error.copy(),
-            "joint_reference": np.concatenate([nu_reference, u_cmd], dtype=float),
-            "body_cmd": body_cmd.copy(),
-            "body_cmd_dot": body_cmd_dot.copy(),
-            "torque_cmd": tau_cmd.copy(),
-            "u_cmd": u_cmd.copy(),
-            "u_cmd_applied": u_cmd_applied.copy(),
+        diagnostics: dict[str, np.ndarray] = {
             "tracking_reference_pose": tracking_reference["pose"].copy(),
-            "tracking_reference_body": tracking_reference["body"].copy(),
-            "tracking_reference_body_dot": tracking_reference["body_dot"].copy(),
             "tracking_reference_z": tracking_reference["z"].copy(),
-            "tracking_reference_z_dot": tracking_reference["z_dot"].copy(),
-            "tracking_reference_z_ddot": tracking_reference["z_ddot"].copy(),
-            "e_theta": e_theta.copy(),
-            "e_omega": e_omega.copy(),
-            "theta_i": theta_i.copy(),
-            "theta_ref": theta_ref.copy(),
-            "nu_reference": nu_reference.copy(),
-            "nu_error": nu_error.copy(),
-            "lyapunov_gradient_term": lyapunov_gradient.copy(),
-            "lyapunov_mode_code": np.array([self._lyapunov_mode_code(lyapunov_mode)], dtype=float),
-            "backstepping_surface": np.asarray(backstepping_surface, dtype=float).copy(),
-            "lookahead_error_0": e.copy(),
-            "lookahead_error_1": e_dot.copy(),
-            "lookahead_error_2": e_ddot.copy(),
-            "path_progress_hint": np.array(
-                [float(self._path_progress_hint) if self._path_progress_hint is not None else np.nan],
-                dtype=float,
-            ),
         }
-        diagnostics["lyapunov_mode_name"] = lyapunov_mode
-        if lyapunov_mode == "posture_lyapunov":
-            # The posture branch exposes theorem-level variables and aliases so
-            # the logs can be interpreted both mathematically and geometrically.
-            diagnostics["posture_rho"] = np.array([float(design_data["rho"])], dtype=float)
-            diagnostics["posture_phi"] = np.array([float(design_data["phi"])], dtype=float)
-            diagnostics["posture_alpha"] = np.array([float(design_data["beta"])], dtype=float)
-            diagnostics["posture_beta"] = np.array([-float(design_data["phi"])], dtype=float)
-            diagnostics["posture_heading_to_target"] = np.array([float(design_data["beta"])], dtype=float)
-            diagnostics["posture_terminal_heading_error"] = np.array([-float(design_data["phi"])], dtype=float)
-            diagnostics["posture_vbar"] = np.array([float(design_data["vbar"])], dtype=float)
-            diagnostics["posture_omega"] = np.array([float(design_data["omega"])], dtype=float)
-            diagnostics["posture_gamma_vbar"] = np.array([float(design_data["gamma_vbar"])], dtype=float)
-            diagnostics["posture_gamma_omega"] = np.array([float(design_data["gamma_omega"])], dtype=float)
-            diagnostics["posture_gamma_vbar_dot"] = np.array([float(design_data["gamma_vbar_dot"])], dtype=float)
-            diagnostics["posture_gamma_omega_dot"] = np.array([float(design_data["gamma_omega_dot"])], dtype=float)
-            diagnostics["posture_lyapunov_terms"] = np.asarray(design_data["lyapunov_terms"], dtype=float).copy()
-            diagnostics["posture_dynamic_error"] = np.asarray(design_data["dynamic_error"], dtype=float).copy()
-            diagnostics["posture_yaw_error"] = np.array(
-                [normalize_angle(float(car_ref.yaw - car_state.theta))],
-                dtype=float,
-            )
-        elif outer_mode.startswith("posture"):
-            # Dynamic posture-tracking still reuses the generic trajectory
-            # Lyapunov design, but we log the posture geometry for clarity.
-            rho, phi, alpha, xy_error = self._posture_coordinates(car_state, car_ref)
-            diagnostics["posture_rho"] = np.array([rho], dtype=float)
-            diagnostics["posture_phi"] = np.array([phi], dtype=float)
-            diagnostics["posture_alpha"] = np.array([alpha], dtype=float)
-            diagnostics["posture_yaw_error"] = np.array(
-                [normalize_angle(float(car_ref.yaw - car_state.theta))],
-                dtype=float,
-            )
-            diagnostics["posture_xy_error"] = xy_error.copy()
         if outer_mode == "path_generic":
-            # Extra path diagnostics in the local tangent/normal frame.
-            projected_point, d1, _d2, _projected_progress = self._project_path_geometry(z, car_ref)
-            tangent_norm = float(np.linalg.norm(d1))
-            path_direction = self._path_direction(car_ref, context="Caracciolo backstepping diagnostics")
-            tangent = (
-                path_direction * np.asarray(d1, dtype=float) / tangent_norm
-                if tangent_norm > 1.0e-9
-                else np.array([np.cos(car_ref.yaw), np.sin(car_ref.yaw)], dtype=float)
-            )
-            normal = np.array([-tangent[1], tangent[0]], dtype=float)
-            delta = np.asarray(projected_point, dtype=float) - z
-            diagnostics["path_tangential_error"] = np.array([float(np.dot(tangent, delta))], dtype=float)
-            diagnostics["path_lateral_error"] = np.array([float(np.dot(normal, delta))], dtype=float)
-            diagnostics["path_heading_error"] = np.array(
-                [normalize_angle(float(np.arctan2(tangent[1], tangent[0]) - car_state.theta))],
-                dtype=float,
-            )
+            diagnostics.update(self._path_frenet_diagnostics())
 
         return CaraccioloTorqueControlStep(
             torque_cmd=tau_cmd.copy(),
-            u_cmd=u_cmd.copy(),
-            wheel_theta_ref=theta_ref.copy(),
             wheel_omega_ref=wheel_omega_ref.copy(),
-            wheel_alpha_ref=wheel_alpha_ref.copy(),
-            body_reference=body_cmd.copy(),
-            body_reference_dot=body_cmd_dot.copy(),
             diagnostics=diagnostics,
         )

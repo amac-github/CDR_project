@@ -98,19 +98,3 @@ def require_gain(gains: dict[str, Any], key: str, controller_name: str) -> float
         return float(gains[key])
     except (TypeError, ValueError) as exc:
         raise ValueError(f"invalid numeric gain '{key}' for controller '{controller_name}'") from exc
-
-
-def require_gain_vector(
-    gains: dict[str, Any],
-    key: str,
-    controller_name: str,
-    *,
-    length: int,
-) -> tuple[float, ...]:
-    """Fetch one required fixed-length gain vector and coerce it to floats."""
-    if key not in gains:
-        raise KeyError(f"missing required gain '{key}' for controller '{controller_name}'")
-    value = gains[key]
-    if not isinstance(value, (list, tuple)) or len(value) != length:
-        raise ValueError(f"gain '{key}' for controller '{controller_name}' must contain exactly {length} values")
-    return tuple(float(item) for item in value)

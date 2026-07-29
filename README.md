@@ -1,172 +1,322 @@
-# Scout Rover Control and Analysis Workspace
+<div align="center">
 
-This repository contains a ROS 2 workspace for simulation, structural analysis,
-controller evaluation, and experiment reporting for a skid-steer Scout rover.
-It includes two main modeling branches:
+# Scout Mini: Nonlinear Modeling, Control, and Structural Analysis
 
-- `Caracciolo`: a control-oriented skid-steer model used for structural studies,
-  controller evaluation, identification reports, and integrated analysis.
-- `Trojnacki`: a model family used for controller benchmarking, structural
-  analysis, identifiability studies, and robustness evaluation.
+**A reproducible ROS 2 workspace for modeling and controlling a four-wheel skid-steered mobile robot.**
 
-The repository is organized around reproducible experiment pipelines. The main
-entry points are the shell scripts in the repository root, which regenerate the
-analysis artifacts under `ros2_ws/analysis_out/`.
+[![ROS 2](https://img.shields.io/badge/ROS%202-Humble-22314E?logo=ros&logoColor=white)](https://docs.ros.org/en/humble/)
+[![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04-E95420?logo=ubuntu&logoColor=white)](https://releases.ubuntu.com/22.04/)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Status](https://img.shields.io/badge/status-academic%20research-orange)](#scope-and-modeling-notes)
 
-## Repository Structure
+Posture regulation · trajectory tracking · path following · nonlinear control · adaptive control · structural analysis
 
-- `ros2_ws/src/scout_model_caracciolo/`
-  Control-oriented Caracciolo rover model and related utilities.
-- `ros2_ws/src/scout_model_trojnacki/`
-  Trojnacki model implementation, open-loop diagnostics, and plant checks.
-- `ros2_ws/src/scout_controllers/`
-  Controller implementations and gain configurations for both branches.
-- `ros2_ws/src/scout_structural_analysis/`
-  Structural-analysis tools such as accessibility, observability, and
-  identifiability studies.
-- `ros2_ws/src/scout_experiments/`
-  Report generators, closed-loop simulation pipelines, and experiment runners.
-- `ros2_ws/src/scout_scenarios/`
-  Scenario and trajectory definitions used by the simulations.
-- `ros2_ws/src/scout_interfaces/`
-  Custom ROS 2 messages shared across the workspace.
-- `Datasheets_and_papers/`
-  Reference papers and hardware documentation used during the project.
-- `reports_presentation/`
-  Presentation and report PDFs.
-- `caracciolo.sh`, `trojnacki_structural.sh`, `trojnacki_controllori.sh`,
-  `run_all_experiments.sh`
-  Top-level launch scripts for the main reproducible pipelines.
+</div>
 
-## Prerequisites
+---
 
-- Ubuntu with ROS 2 Humble available at `/opt/ros/humble`
-- A built workspace with `ros2_ws/install/setup.bash` present
-- Standard Python/ROS dependencies required by the packages in `ros2_ws/src`
+## Overview
 
-Build the workspace once before running the pipelines:
+This repository contains the final simulation code used to study the **Scout Mini** mobile robot through three complementary models:
+
+| Model | Main role | Implemented topics |
+|---|---|---|
+| **Unicycle** | Baseline nonlinear mobile-robot model | Kinematic control, dynamic control, path following, trajectory tracking, posture regulation, adaptive control |
+| **Caracciolo** | Reduced dynamic model for a four-wheel differentially driven robot | Operational nonholonomic constraint, dynamic feedback linearization, computed torque, backstepping, adaptive backstepping |
+| **Trojnacki** | Wheel-by-wheel skid-steer model with electrical drives | Longitudinal/lateral slip, Dugoff tire forces, Newton–Euler dynamics, drive dynamics, computed torque, backstepping, adaptive backstepping |
+
+The workspace also performs **nonlinear structural analysis**—accessibility, controllability and observability—and automatically regenerates the figures and numerical data used in the project presentation.
+
+### Representative results
+
+| Unicycle | Caracciolo | Trojnacki |
+|---|---|---|
+| <img src="docs/images/unicycle_path_following.png" alt="Unicycle path following and trajectory tracking" width="100%"> | <img src="docs/images/caracciolo_adaptive_tracking.png" alt="Caracciolo adaptive trajectory tracking from a distant initial condition" width="100%"> | <img src="docs/images/trojnacki_backstepping.png" alt="Trojnacki backstepping for posture, trajectory tracking and path following" width="100%"> |
+| Kinematic CLF and exact/approximate linearization comparisons | Adaptive backstepping with finite excitation and parameter convergence | Nominal backstepping with autonomous trajectory/path attachment |
+
+---
+
+## Main features
+
+- **Three modeling levels** for the same mobile-robot control problem.
+- **Posture control, trajectory tracking and path following**, including distant initial conditions and autonomous attachment to a moving reference or geometric path.
+- **Computed torque, backstepping and adaptive backstepping** derived from nonlinear control and Lyapunov arguments.
+- **Dynamic feedback linearization** for the Caracciolo model.
+- **Electrical mismatch experiments** for the Trojnacki drive model.
+- **Finite-excitation composite adaptation** for parameter convergence in the Caracciolo and Trojnacki adaptive experiments.
+- **Automatically computed structural properties**; ranks and conclusions are not hard-coded in the report.
+- **Reproducible figure generation** with validation checks before results are accepted.
+
+---
+
+## Software architecture
+
+```mermaid
+flowchart LR
+    S[Scenarios and references] --> C[Controllers]
+    C --> U[Unicycle model]
+    C --> CA[Caracciolo model]
+    C --> TC[Trojnacki control model]
+
+    U --> E[Simulation campaigns]
+    CA --> E
+    TC --> E
+    E --> F[Figures and metrics]
+
+    U --> A[Structural analysis]
+    CA --> A
+    TP[Trojnacki physical plant] --> A
+    A --> J[JSON results]
+    J --> R[Markdown report]
+```
+
+A deliberate distinction is maintained in the Trojnacki branch:
+
+- `plant.py` is the **physics-oriented model** used for wheel–ground interaction and structural analysis. It includes wheel slip, Dugoff tire forces, Newton–Euler body dynamics and electrical drives.
+- `control_model.py` is the **smooth nominal model** used for rigorous controller synthesis and nominal closed-loop simulations. It preserves the cascade
+
+  ```text
+  voltage -> current -> motor torque -> wheel motion -> body velocity -> pose
+  ```
+
+This separation avoids claiming a global exact inversion of the full nonsmooth tire-contact model.
+
+---
+
+## Repository layout
+
+```text
+.
+├── build.sh
+├── run_all.sh
+├── run_uniciclo.sh
+├── run_caracciolo.sh
+├── run_trojnacki.sh
+├── run_structural_analysis.sh
+├── docs/
+│   └── images/
+└── ros2_ws/
+    ├── src/
+    │   ├── uniciclo/
+    │   ├── scout_model_caracciolo/
+    │   ├── scout_model_trojnacki/
+    │   ├── scout_controllers/
+    │   ├── scout_scenarios/
+    │   ├── scout_structural_analysis/
+    │   └── scout_experiments/
+```
+
+### ROS 2 packages
+
+| Package | Purpose |
+|---|---|
+| `uniciclo` | Unicycle models, controllers, simulations and presentation figures |
+| `scout_model_caracciolo` | Reduced constrained Caracciolo dynamics and model bridges |
+| `scout_model_trojnacki` | Physical and control-oriented Trojnacki models |
+| `scout_controllers` | Caracciolo and Trojnacki control laws |
+| `scout_scenarios` | Posture, trajectory and path references |
+| `scout_structural_analysis` | ROS 2 nodes for accessibility, controllability and observability analyses |
+| `scout_experiments` | Simulation campaigns, plots, metrics and consistency checks |
+
+---
+
+## Requirements
+
+The project was developed for:
+
+- Ubuntu 22.04
+- ROS 2 Humble
+- Python 3.10 or newer
+- `colcon`
+- NumPy, SciPy, Matplotlib, PyYAML and pytest
+
+Install the ROS package dependencies with `rosdep`:
 
 ```bash
+source /opt/ros/humble/setup.bash
 cd ros2_ws
-colcon build
-cd ..
+rosdep install --from-paths src --ignore-src -r -y
 ```
 
-All launch commands below are intended to be run from the repository root.
-
-## Running the Simulations and Pipelines
-
-### 1. Full Caracciolo pipeline
-
-Runs the complete Caracciolo branch, including structural reports, figures,
-nominal controller reports, structural experiment reports, integrated reports,
-identification reports, and real-rover report generation.
+For the regression tests, make sure `pytest` is installed:
 
 ```bash
-./caracciolo.sh
+sudo apt install python3-pytest
 ```
 
-Main outputs are written under:
+---
 
-```text
-ros2_ws/analysis_out/structural/Caracciolo
-ros2_ws/analysis_out/controllers/caracciolo
-ros2_ws/analysis_out/identification/caracciolo
-ros2_ws/analysis_out/real_rover/caracciolo
-ros2_ws/analysis_out/real_rover_identification/caracciolo
-```
+## Quick start
 
-### 2. Trojnacki structural-analysis pipeline
-
-Generates Trojnacki structural-analysis artifacts such as local
-identifiability prechecks, accessibility studies, observability results, and
-summary figures.
+From the repository root:
 
 ```bash
-./trojnacki_structural.sh
+source /opt/ros/humble/setup.bash
+
+./build.sh
+source ros2_ws/install/setup.bash
+
+./run_all.sh
 ```
 
-Outputs are written under:
+The scripts intentionally do **not** source ROS automatically. This keeps the active ROS environment explicit and avoids silently mixing workspaces.
 
-```text
-ros2_ws/analysis_out/structural/trojnacki
-```
-
-### 3. Trojnacki controller / identification / robustness pipeline
-
-Runs the Trojnacki closed-loop controller reports, adaptive identification
-report, PC1 and PC2 sweeps, robustness study, and optionally the integrated
-structural-control bridge report if the structural artifacts already exist.
+### Run one branch only
 
 ```bash
-./trojnacki_controllori.sh
+./run_uniciclo.sh
+./run_caracciolo.sh
+./run_trojnacki.sh
+./run_structural_analysis.sh
 ```
 
-This script expects the Trojnacki gain file at:
-
-```text
-ros2_ws/src/scout_controllers/config/controller_gains_trojnacki.yaml
-```
-
-Main outputs are written under:
-
-```text
-ros2_ws/analysis_out/controllers/trojnacki
-ros2_ws/analysis_out/identification/trojnacki
-```
-
-### 4. Full project pipeline
-
-Runs the master orchestration script for the repository. By default it launches:
-
-1. `caracciolo.sh`
-2. Trojnacki model diagnostics
-3. `trojnacki_structural.sh`
-4. `trojnacki_controllori.sh`
+An optional output directory can be passed to the three figure-generation scripts:
 
 ```bash
-./run_all_experiments.sh
+./run_trojnacki.sh /path/to/output/figs
 ```
 
-You can disable stages with environment flags:
+---
 
-```bash
-RUN_CARACCIOLO=0 ./run_all_experiments.sh
-RUN_TROJNACKI_MODEL_DIAGNOSTICS=0 ./run_all_experiments.sh
-RUN_TROJNACKI_STRUCTURAL=0 ./run_all_experiments.sh
-RUN_TROJNACKI_CONTROLLERS=0 ./run_all_experiments.sh
-```
+## Generated outputs
 
-The master script also runs the Trojnacki model-diagnostic scripts and stores
-their outputs under:
+`run_all.sh` removes the previous `results/` directory and recreates the complete campaign:
 
 ```text
-ros2_ws/analysis_out/model_diagnostics/trojnacki
+results/
+├── figs/                       # More than 60 generated plots
+├── structural/
+│   ├── uniciclo.json
+│   ├── caracciolo.json
+│   └── trojnacki.json
+└── analisi_strutturale.md      # Aggregated structural-analysis report
 ```
 
-## Output Layout
+The figure campaigns include nominal and mismatched cases, tracking errors, control inputs, adaptive estimates, information-gramian diagnostics and model-limit illustrations.
 
-Generated artifacts are collected under:
+---
+
+## Controllers and experiments
+
+### Unicycle
+
+The unicycle branch provides a compact baseline for the full project.
+
+**Kinematic control**
+
+- approximate linearization;
+- control-Lyapunov-function path/trajectory control;
+- exact feedback linearization through a look-ahead point;
+- polar posture regulation.
+
+**Dynamic control**
+
+- independent-channel PD;
+- computed torque;
+- backstepping;
+- adaptive backstepping.
+
+The campaign also includes model-mismatch experiments and illustrations of the limitations of applying an ideal unicycle abstraction to a skid-steered vehicle.
+
+### Caracciolo model
+
+The constrained dynamics are reduced through the operational nonholonomic constraint introduced in the reference paper. The implemented controllers are:
+
+- joint-space PD;
+- computed torque;
+- backstepping;
+- adaptive backstepping;
+- dynamic feedback linearization of the look-ahead output.
+
+The adaptive experiment estimates the reduced parameter vector
 
 ```text
-ros2_ws/analysis_out/
+[mass, yaw inertia, lateral-friction coefficient, rolling-resistance coefficient]
 ```
 
-The directory tree is grouped by analysis family, for example:
+using a Lyapunov-gradient term completed by a finite-excitation composite term. Parameter convergence is enabled only after the accumulated information matrix becomes sufficiently informative.
 
-- `structural/`
-- `controllers/`
-- `identification/`
-- `real_rover/`
-- `real_rover_identification/`
-- `model_diagnostics/`
+### Trojnacki model
 
-## Notes
+The physical plant includes:
 
-- The top-level shell scripts source both `/opt/ros/humble/setup.bash` and
-  `ros2_ws/install/setup.bash` automatically.
-- `trojnacki_controllori.sh` can run on its own, but its final
-  structural-control bridge report is only generated when the structural files
-  from `trojnacki_structural.sh` are already available.
-- `run_all_experiments.sh` is the easiest way to regenerate the full artifact
-  tree in the intended order.
+- four individual wheels;
+- longitudinal slip ratios and lateral slip angles;
+- combined-slip Dugoff tire forces;
+- Newton–Euler planar dynamics;
+- wheel rotational dynamics;
+- DC-motor electrical dynamics.
+
+The control-oriented branch implements:
+
+1. **Computed torque** with analytical feedforward terms and an exact nominal wheel-error equation.
+2. **Backstepping** through pose, body velocity, generalized current and the wheel null-space mode.
+3. **Adaptive backstepping** for uncertain electrical resistance and back-EMF/gear parameters, with an optional composite finite-excitation term for parameter convergence.
+
+The electrical-mismatch campaign is explicit and reproducible:
+
+```text
+R:       0.3170 -> 0.41844 ohm   (+32%)
+k_e n_d: 1.5953 -> 1.308146      (-18%)
+```
+
+The timed figure-eight reference supplies analytical pose, velocity, acceleration and jerk. Path following uses a continuous local projection so that the projector does not jump between branches at the self-intersection.
+
+---
+
+## Structural analysis
+
+Each model has a dedicated ROS 2 analysis node. The nodes write numerical results to JSON; an aggregator then produces the final Markdown report.
+
+| Model | Analysis performed |
+|---|---|
+| Unicycle | Input vector fields, Lie brackets, Chow accessibility test and observability codistribution |
+| Caracciolo | Lie brackets of the extended model, reachability of the variational system and Lie derivatives of the outputs |
+| Trojnacki | Numerical Lie brackets of the 14-state physical plant, trim computation from the plant equations, LTV variational analysis and observability codistribution |
+
+The generated report carefully distinguishes between properties that are proved and conclusions that are only supported by sufficient local tests.
+
+---
+
+## Configuration
+
+Physical parameters, controller gains and reference definitions are stored in YAML files:
+
+```text
+ros2_ws/src/scout_model_caracciolo/config/caracciolo_params.yaml
+ros2_ws/src/scout_model_trojnacki/config/trojnacki_parameters.yaml
+ros2_ws/src/scout_controllers/config/controller_gains_caracciolo.yaml
+ros2_ws/src/scout_scenarios/config/
+```
+
+The scenario directory contains the posture, circle, figure-eight, path-following and persistently exciting references used by the simulations.
+
+---
+
+## Scope and modeling notes
+
+This is an **academic simulation and analysis workspace**, not a production robot driver.
+
+- The Caracciolo and Trojnacki branches serve different modeling purposes and do not use identical effective parameterizations. Cross-model comparisons should therefore be interpreted qualitatively.
+- Numerical regularizations are used near zero velocities, sign changes and tire-model singularities. They are engineering safeguards and are kept separate from the theoretical controller derivations.
+- Parameter-estimate convergence requires sufficient excitation. Tracking convergence alone does not imply convergence to the true physical parameters.
+- The complete Trojnacki tire-contact plant is used for physics and structural analysis; the smooth control model is used for nominal inversion-based synthesis.
+
+---
+
+## References
+
+1. A. Bicchi, *Controllo dei Robot (Fondamenti di Automatica — Parte IV)*, provisional version, 10 November 2025.
+2. L. Caracciolo, A. De Luca and S. Iannitti, “Trajectory Tracking Control of a Four-Wheel Differentially Driven Mobile Robot,” *Proceedings of the 1999 IEEE International Conference on Robotics and Automation*, 1999.
+3. M. Trojnacki, “Tracking Control of a Four-Wheeled Skid-Steered Robot with Slip Compensation and Application of the Drive Unit Model,” *Electronics*, vol. 14, no. 3, art. 444, 2025. DOI: `10.3390/electronics14030444`.
+
+---
+
+## Acknowledgment
+
+This repository was developed as part of a nonlinear modeling and control study of the Scout Mini skid-steered mobile robot, with an emphasis on transparent mathematical derivations, reproducible numerical experiments and consistency between theory, implementation and presentation results.
+
+## License
+
+Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.  
+No license is granted for use, copying, modification, or distribution without prior written permission.

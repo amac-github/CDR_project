@@ -24,7 +24,7 @@ from scout_model_caracciolo.state import CaraccioloState
 class CaraccioloValidityReport:
     """Structured result of the FL validity evaluation.
 
-    The report separates the different failure modes so callers can distinguish:
+    The result separates the failure modes so callers can distinguish:
 
     - geometric/structural singularity (`eta1_ok`, `determinant_ok`);
     - numerical conditioning (`condition_ok`);
@@ -70,7 +70,7 @@ def evaluate_validity(
     max_input_abs = 0.0 if virtual_input is None else float(np.max(np.abs(np.asarray(virtual_input, dtype=float))))
 
     # The first two checks are closely related theoretically because
-    # det(alpha) = -eta1 / d0, but both are kept explicit in the report so that
+    # det(alpha) = -eta1 / d0, but both are kept explicit so that
     # diagnostics can expose the structural reason for invalidity directly.
     eta1_ok = eta1_abs > cfg.fl.eta1_min
     determinant_ok = abs(determinant) > (cfg.fl.eta1_min / max(cfg.physical.d0, 1.0e-9))

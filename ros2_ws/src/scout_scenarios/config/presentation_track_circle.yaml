@@ -1,0 +1,33 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+name: presentation_track_circle
+type: track_circle
+duration: 36.0
+params:
+  radius: 1.5
+  speed: 0.35
+  direction: 1.0
+  center_x: 0.0
+  center_y: 1.5
+  phase: -1.57079632679
+  lookahead_distance: 0.0
+  start_delay: 0.0
+  ramp_duration: 4.0
+  initial_rate_fraction: 0.35
+  initial_condition:
+    name: far_common_circle_path
+    pose:
+      mode: absolute
+      x: -0.9
+      y: -0.7
+      yaw: 1.0
+    body:
+      mode: absolute
+      v_x: 0.2
+      v_y: 0.0
+      omega_z: 0.0
+    acceleration:
+      mode: absolute
+      a_x: 0.0
+      alpha_z: 0.0

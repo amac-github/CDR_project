@@ -17,7 +17,8 @@ import numpy as np
 
 from scout_model_caracciolo.config import CaraccioloConfig, load_config
 from scout_model_caracciolo.control_step import CaraccioloTorqueControlStep
-from scout_model_caracciolo.outputs import lookahead_output, lookahead_velocity
+from scout_model_caracciolo.initial_state import common_initial_state_from_reference
+from scout_model_caracciolo.outputs import lookahead_output
 from scout_model_caracciolo.reference_manager import CaraccioloReferenceManager, CaraccioloReferenceSample
 from scout_model_caracciolo.reduction import (
     TerrainDisturbance,
@@ -84,11 +85,23 @@ class CaraccioloReducedTorqueModelBridge:
         return CaraccioloReducedState().as_vector()
 
     def initial_state_from_reference(self, reference: CaraccioloReferenceSample) -> np.ndarray:
-        """Build an initial reduced state consistent with a reference sample."""
-        if "task_kind" in reference.path_data and reference.path_data["task_kind"] == "posture":
-            # Static posture references start from the neutral reduced state.
-            return self.default_state()
+        """Build the reduced state from the shared physical initial condition."""
         path_data = dict(reference.path_data)
+        common = common_initial_state_from_reference(
+            reference,
+            path_data,
+            d0=float(self.plant_config.physical.d0),
+        )
+        if common is not None:
+            return CaraccioloReducedState(
+                X=float(common.pose[0]),
+                Y=float(common.pose[1]),
+                theta=float(common.pose[2]),
+                eta1=float(common.eta1),
+                eta2=float(common.eta2),
+            ).as_vector()
+        if path_data.get("task_kind") == "posture":
+            return self.default_state()
         return CaraccioloReducedState(
             X=float(reference.x) + float(self._path_value(path_data, "initial_offset_x")),
             Y=float(reference.y) + float(self._path_value(path_data, "initial_offset_y")),
@@ -186,25 +199,6 @@ class CaraccioloReducedTorqueModelBridge:
             np.array([left_dot, right_dot, left_dot, right_dot], dtype=float),
         )
 
-    def wheel_to_body_reference(
-        self,
-        wheel_omega: np.ndarray,
-        wheel_alpha: np.ndarray | None = None,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Convert wheel angular references back into `[v_x, omega_z]` form."""
-        wheel_omega = np.asarray(wheel_omega, dtype=float)
-        left = float(0.5 * (wheel_omega[0] + wheel_omega[2]))
-        right = float(0.5 * (wheel_omega[1] + wheel_omega[3]))
-        v_ref = 0.5 * self.config.physical.r * (left + right)
-        omega_ref = self.config.physical.r * (right - left) / max(2.0 * self.config.physical.t, 1.0e-9)
-        if wheel_alpha is None:
-            return np.array([v_ref, omega_ref], dtype=float), np.zeros(2, dtype=float)
-        wheel_alpha = np.asarray(wheel_alpha, dtype=float)
-        left_dot = float(0.5 * (wheel_alpha[0] + wheel_alpha[2]))
-        right_dot = float(0.5 * (wheel_alpha[1] + wheel_alpha[3]))
-        a_ref = 0.5 * self.config.physical.r * (left_dot + right_dot)
-        alpha_ref = self.config.physical.r * (right_dot - left_dot) / max(2.0 * self.config.physical.t, 1.0e-9)
-        return np.array([v_ref, omega_ref], dtype=float), np.array([a_ref, alpha_ref], dtype=float)
 
     def make_reference(
         self,
@@ -328,71 +322,16 @@ class CaraccioloReducedTorqueModelBridge:
             reference.wheel_alpha[:] = np.asarray(wheel_alpha, dtype=float)
         return reference
 
-    def wheel_speed_from_state(self, state: np.ndarray) -> np.ndarray:
-        """Recover nominal wheel angular speeds from the current body motion."""
-        body = self.body_from_state(state)
-        wheel_omega, _ = self.body_to_wheel_reference(body[0], body[1])
-        return wheel_omega
 
-    def current_from_state(self, state: np.ndarray) -> np.ndarray:
-        """Return electrical-current state view.
 
-        The reduced torque-level Caracciolo plant has no motor-current states,
-        so this returns an empty vector for API compatibility with other model
-        branches.
-        """
-        return np.zeros(0, dtype=float)
+    def compute_signals(
+        self, state: np.ndarray, reference: CaraccioloReferenceSample | None = None
+    ) -> dict[str, np.ndarray]:
+        """Return the look-ahead position used by the presentation plots."""
+        del reference
+        model_state = CaraccioloReducedState.from_vector(state)
+        return {"lookahead_output": lookahead_output(model_state, self.plant_config)}
 
-    def compute_signals(self, state: np.ndarray, reference: CaraccioloReferenceSample | None = None) -> dict[str, np.ndarray]:
-        """Export native reduced-branch signals for logging and analysis.
 
-        This bridge exposes look-ahead geometry and terrain disturbance, but
-        intentionally omits FL-only health indicators such as decoupling
-        determinant/conditioning.
-        """
-        reduced = CaraccioloReducedState.from_vector(state)
-        body = self.body_from_state(state)
-        wheel_omega = self.wheel_speed_from_state(state)
-        disturbance = self._plant_disturbance(reduced)
-        signals = {
-            "pose": reduced.pose,
-            "body": np.array([body[0], reduced.eta2, body[1]], dtype=float),
-            "state_pose": reduced.pose.copy(),
-            "state_body": body.copy(),
-            "state_wheel_omega": wheel_omega.copy(),
-            "lookahead_output": lookahead_output(reduced, self.plant_config),
-            "lookahead_velocity": lookahead_velocity(reduced),
-            "terrain_disturbance": np.array(
-                [disturbance.R_x, disturbance.F_y, disturbance.M_r],
-                dtype=float,
-            ),
-            "terrain_parameters": np.array([self.terrain_mu, self.terrain_f_r], dtype=float),
-        }
-        if reference is not None and hasattr(reference, "z"):
-            # With a reference available, add only the output-space tracking
-            # errors that are meaningful for the reduced torque branch.
-            z = signals["lookahead_output"]
-            z_dot = signals["lookahead_velocity"]
-            signals.update(
-                {
-                    "z_error": np.asarray(reference.z, dtype=float) - z,
-                    "z_dot_error": np.asarray(reference.z_dot, dtype=float) - z_dot,
-                }
-            )
-        return signals
 
-    def straight_reference(self, time: float, **kwargs: Any) -> CaraccioloReferenceSample:
-        """Forward to the reference manager straight-line generator."""
-        return self.reference_manager.straight(time, **kwargs)
 
-    def circle_reference(self, time: float, **kwargs: Any) -> CaraccioloReferenceSample:
-        """Forward to the reference manager circle generator."""
-        return self.reference_manager.circle(time, **kwargs)
-
-    def track_circle_reference(self, time: float, **kwargs: Any) -> CaraccioloReferenceSample:
-        """Forward to the reference manager circle path-tracking generator."""
-        return self.reference_manager.track_circle(time, **kwargs)
-
-    def figure8_reference(self, time: float, **kwargs: Any) -> CaraccioloReferenceSample:
-        """Forward to the reference manager figure-eight generator."""
-        return self.reference_manager.figure8(time, **kwargs)

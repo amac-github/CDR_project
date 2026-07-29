@@ -1,0 +1,36 @@
+# Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
+# No license is granted for use, copying, modification, or distribution without prior written permission.
+
+name: presentation_posture
+type: posture
+duration: 30.0
+params:
+  x: 1.0
+  y: 1.0
+  yaw: 1.57079632679
+  approach_duration: 5.5
+  rotate_duration: 1.5
+  settle_duration: 0.75
+  final_approach_duration: 1.5
+  final_approach_distance: 0.2
+  pregoal_tolerance: 0.2
+  final_tolerance: 0.05
+  yaw_tolerance: 0.10
+  linear_velocity_tolerance: 0.05
+  angular_velocity_tolerance: 0.10
+  initial_condition:
+    name: far_common_posture
+    pose:
+      mode: absolute
+      x: -1.0
+      y: -1.0
+      yaw: -1.57079632679
+    body:
+      mode: absolute
+      v_x: 0.0
+      v_y: 0.0
+      omega_z: 0.0
+    acceleration:
+      mode: absolute
+      a_x: 0.0
+      alpha_z: 0.0
