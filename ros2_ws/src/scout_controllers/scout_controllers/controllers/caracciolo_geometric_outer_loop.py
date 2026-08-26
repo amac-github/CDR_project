@@ -44,6 +44,8 @@ from scout_model_caracciolo.state import CaraccioloReducedState, CaraccioloState
 CaraccioloKinematicState = CaraccioloReducedState | CaraccioloState
 
 
+# Implementa l'outer loop comune dei controllori Caracciolo: trasforma errori di postura, traiettoria o path in
+# riferimenti di velocità e accelerazione del corpo.
 class CaraccioloGeometricOuterLoopBase:
     """Shared geometric outer-loop logic for Caracciolo controllers.
 
@@ -55,6 +57,8 @@ class CaraccioloGeometricOuterLoopBase:
     inner-loop architectures.
     """
 
+    # Inizializza `CaraccioloGeometricOuterLoopBase` memorizzando i parametri di costruzione (model, gains) e
+    # preparando cache, guadagni o stato interno necessari ai passi successivi.
     def __init__(self, model, gains: dict[str, Any] | None = None) -> None:
         if gains is None:
             raise ValueError(f"{self.__class__.__name__} requires an explicit Caracciolo gains mapping")
@@ -100,6 +104,8 @@ class CaraccioloGeometricOuterLoopBase:
         self._last_path_projection: PathProjection | None = None
         self._last_path_frenet = None
 
+    # Azzera la memoria interna di `CaraccioloGeometricOuterLoopBase` prima di un nuovo esperimento, evitando che
+    # cache, progressi o stime del run precedente influenzino il successivo.
     def reset(self) -> None:
         """Reset reference-manager and controller-side integration buffers."""
         self.reference_manager.reset()
@@ -110,6 +116,8 @@ class CaraccioloGeometricOuterLoopBase:
 
 
 
+    # Calcola il risultato di `_sinc` a partire da x nell'ambito della outer loop geometrico comune ai controllori
+    # Caracciolo, restituendo la quantità intermedia usata dai passaggi successivi del file.
     @staticmethod
     def _sinc(x: float) -> float:
         """Numerically safe `sin(x) / x`."""
@@ -118,6 +126,8 @@ class CaraccioloGeometricOuterLoopBase:
             return 1.0 - (x * x) / 6.0
         return float(np.sin(x) / x)
 
+    # Calcola il risultato di `_dsinc` a partire da x nell'ambito della outer loop geometrico comune ai controllori
+    # Caracciolo, restituendo la quantità intermedia usata dai passaggi successivi del file.
     @staticmethod
     def _dsinc(x: float) -> float:
         """Derivative of `sinc(x)` with a small-angle expansion near zero."""
@@ -127,6 +137,8 @@ class CaraccioloGeometricOuterLoopBase:
         return float((x * np.cos(x) - np.sin(x)) / (x * x))
 
 
+    # Estrae e valida un dato obbligatorio (path_data, key) usato nella outer loop geometrico comune ai controllori
+    # Caracciolo, sollevando un errore esplicito quando il valore manca o non ha il formato atteso.
     @staticmethod
     def _require_path_value(path_data: dict[str, Any], key: str, *, context: str) -> Any:
         """Fetch a mandatory path parameter with a context-rich error message."""
@@ -134,6 +146,8 @@ class CaraccioloGeometricOuterLoopBase:
             raise KeyError(f"{context} requires path_data['{key}']")
         return path_data[key]
 
+    # Estrae e valida un dato obbligatorio (reference) usato nella outer loop geometrico comune ai controllori
+    # Caracciolo, sollevando un errore esplicito quando il valore manca o non ha il formato atteso.
     @staticmethod
     def _require_caracciolo_reference(reference: CaraccioloReferenceSample) -> CaraccioloReferenceSample:
         """Enforce the reference type expected by the Caracciolo controllers."""
@@ -142,6 +156,8 @@ class CaraccioloGeometricOuterLoopBase:
         return reference
 
 
+    # Calcola posizione e velocità del punto di look-ahead a partire dallo stato ridotto, usando lo stesso output
+    # controllato definito dal modello Caracciolo.
     def _lookahead_state(self, car_state: CaraccioloKinematicState) -> tuple[np.ndarray, float, float]:
         """Return look-ahead output position and equivalent body signals.
 
@@ -155,6 +171,8 @@ class CaraccioloGeometricOuterLoopBase:
         omega = -float(car_state.eta2) / max(d0, 1.0e-9)
         return z, v, omega
 
+    # Esprime nel body frame l'errore tra look-ahead attuale e desiderato, separando componente longitudinale,
+    # laterale e heading error.
     def _lookahead_body_error(
         self,
         car_state: CaraccioloKinematicState,
@@ -172,6 +190,8 @@ class CaraccioloGeometricOuterLoopBase:
         return np.array([e1, e2, e3], dtype=float)
 
 
+    # Ricava le derivate degli errori di tracking dai segnali cinematici correnti e di riferimento, necessarie per
+    # produrre anche accelerazioni feedforward coerenti.
     def _tracking_error_rates_from_signals(
         self,
         car_state: CaraccioloKinematicState,
@@ -199,6 +219,8 @@ class CaraccioloGeometricOuterLoopBase:
             dtype=float,
         )
 
+    # Costruisce velocità e yaw rate corretti per trajectory tracking combinando feedforward del riferimento e
+    # feedback sugli errori nel body frame.
     def _trajectory_body_command_from_signals(
         self,
         car_state: CaraccioloKinematicState,
@@ -246,6 +268,8 @@ class CaraccioloGeometricOuterLoopBase:
         )
         return body_cmd, body_cmd_dot, pose_error
 
+    # Prepara i segnali del riferimento di traiettoria e delega alla legge geometrica il calcolo del comando del
+    # corpo e delle sue derivate.
     def _trajectory_body_command(
         self,
         car_state: CaraccioloKinematicState,
@@ -261,6 +285,8 @@ class CaraccioloGeometricOuterLoopBase:
         )
         return body_cmd, body_cmd_dot, pose_error, "trajectory"
 
+    # Valuta posizione e prime due derivate della figura a otto al parametro assegnato per costruire tangente,
+    # curvatura e riferimento locale.
     @staticmethod
     def _figure8_geometry(
         progress: float,
@@ -280,6 +306,8 @@ class CaraccioloGeometricOuterLoopBase:
         )
         return point, d1, d2
 
+    # Estende la geometria della figura a otto alla terza derivata, necessaria quando il controllore richiede jerk o
+    # derivate superiori del riferimento.
     @staticmethod
     def _figure8_geometry_with_third_derivative(
         progress: float,
@@ -304,6 +332,7 @@ class CaraccioloGeometricOuterLoopBase:
         d3 = np.array([-a * c1, -4.0 * b * c2], dtype=float)
         return point, d1, d2, d3
 
+    # Valuta posizione e derivate del cerchio al parametro assegnato per costruire il riferimento geometrico locale.
     @staticmethod
     def _circle_geometry(
         angle: float,
@@ -323,6 +352,8 @@ class CaraccioloGeometricOuterLoopBase:
         )
         return point, d1, d2
 
+    # Calcola anche la terza derivata della parametrizzazione circolare per i controllori che richiedono una catena
+    # di riferimento di ordine superiore.
     @staticmethod
     def _circle_geometry_with_third_derivative(
         angle: float,
@@ -342,6 +373,8 @@ class CaraccioloGeometricOuterLoopBase:
         return point, d1, d2, d3
 
 
+    # Calcola il prodotto vettoriale scalare tra due vettori planari, usato nelle formule di curvatura e
+    # orientamento del path.
     @staticmethod
     def _cross2(a: np.ndarray, b: np.ndarray) -> float:
         """2D scalar cross product `a_x b_y - a_y b_x`."""
@@ -349,6 +382,8 @@ class CaraccioloGeometricOuterLoopBase:
         b = np.asarray(b, dtype=float)
         return float(a[0] * b[1] - a[1] * b[0])
 
+    # Costruisce un riferimento di tracking locale centrato sul punto proiettato sul path, includendo posa, velocità
+    # e derivate coerenti con la geometria.
     def _projected_path_tracking_reference(
         self,
         car_state: CaraccioloKinematicState,
@@ -441,6 +476,8 @@ class CaraccioloGeometricOuterLoopBase:
             "z_dddot": np.asarray(z_dddot, dtype=float),
         }
 
+    # Proietta il look-ahead corrente sul path e restituisce la geometria locale continua usata per il path
+    # following.
     def _project_path_geometry(
         self,
         z: np.ndarray,
@@ -467,12 +504,16 @@ class CaraccioloGeometricOuterLoopBase:
             projection.progress,
         )
 
+    # Converte proiezione e frame locale in errori e segnali diagnostici Frenet da allegare al risultato del
+    # controllore.
     def _path_frenet_diagnostics(self) -> dict[str, np.ndarray]:
         """Return the common projection/Frenet diagnostics for the last path step."""
         if self._last_path_projection is None or self._last_path_frenet is None:
             return {}
         return frenet_diagnostics(self._last_path_frenet, self._last_path_projection)
 
+    # Genera il comando di velocità del corpo per path following a partire dal riferimento proiettato e dagli errori
+    # Frenet.
     def _path_body_command(
         self,
         car_state: CaraccioloKinematicState,
@@ -543,6 +584,8 @@ class CaraccioloGeometricOuterLoopBase:
         self._path_progress_hint = projected_progress
         return body_cmd, body_cmd_dot, pose_error, "path_generic"
 
+    # Determina il verso coerente di percorrenza del path per assegnare correttamente segno della velocità e heading
+    # di riferimento.
     def _path_direction(self, reference: CaraccioloReferenceSample, *, context: str) -> float:
         """Recover the intended direction of travel along the path."""
         progress_rate = float(self._require_path_value(reference.path_data, "progress_rate", context=context))
@@ -563,6 +606,8 @@ class CaraccioloGeometricOuterLoopBase:
             raise ValueError(f"{context} requires a nonzero path direction")
         return path_direction
 
+    # Seleziona i segnali di riferimento effettivamente seguiti dal controllore, distinguendo riferimento temporale
+    # e riferimento ottenuto dalla proiezione sul path.
     def _tracking_reference_signals(
         self,
         car_state: CaraccioloKinematicState,
@@ -587,6 +632,8 @@ class CaraccioloGeometricOuterLoopBase:
 
         return self._projected_path_tracking_reference(car_state, reference)
 
+    # Valuta il controllore polare sulla posa corrente e restituisce il comando cinematico e le coordinate di errore
+    # da riusare nell'outer loop.
     def _polar_posture_result(
         self,
         car_state: CaraccioloKinematicState,
@@ -616,6 +663,8 @@ class CaraccioloGeometricOuterLoopBase:
         )
 
 
+    # Converte il risultato della legge polare nel riferimento di velocità e accelerazione del corpo usato
+    # dall'inner loop dinamico.
     def _posture_body_command(
         self,
         car_state: CaraccioloKinematicState,
@@ -632,6 +681,8 @@ class CaraccioloGeometricOuterLoopBase:
         )
 
 
+    # Dispatcher dell'outer loop: seleziona postura, trajectory tracking o path following e restituisce il
+    # riferimento dinamico comune agli inner controller.
     def _outer_loop_command(
         self,
         car_state: CaraccioloKinematicState,

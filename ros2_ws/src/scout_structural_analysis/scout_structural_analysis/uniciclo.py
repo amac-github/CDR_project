@@ -9,6 +9,9 @@ import numpy as np
 from .numerical import numerical_rank
 
 
+# Esegue l'analisi strutturale dell'uniciclo combinando test di accessibilità non lineare, controllabilità della
+# linearizzazione e osservabilità locale per l'output scelto. Raccoglie ranghi, matrici e conclusioni in una struttura
+# serializzabile.
 def analyse_uniciclo() -> dict[str, object]:
     """Compute the Lie-rank and observability codistributions explicitly."""
     theta = 0.4

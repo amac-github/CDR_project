@@ -21,6 +21,9 @@ import yaml
 
 
 @dataclass(frozen=True)
+# Raccoglie in forma compatta i parametri fisici effettivamente usati nelle equazioni del modello Caracciolo: massa,
+# inerzia, semicarreggiata, raggio ruota e dimensioni geometriche necessarie alle trasformazioni cinematiche e
+# dinamiche.
 class CaraccioloPhysicalConfig:
     """Derived physical parameters used directly by the model equations.
 
@@ -43,35 +46,49 @@ class CaraccioloPhysicalConfig:
     d0: float
 
     @property
+    # Espone la massa del veicolo con il simbolo `m` usato nelle equazioni, mantenendo separato il nome fisico
+    # leggibile dal nome compatto impiegato nel modello.
     def m(self) -> float:
         """total mass."""
         return self.mass
 
     @property
+    # Espone l'inerzia d'imbardata con il simbolo `I` usato nelle formule del modello ridotto, evitando di duplicare o
+    # rinominare il dato memorizzato nella configurazione.
     def I(self) -> float:
         """planar yaw inertia."""
         return self.inertia_z
 
     @property
+    # Restituisce la semicarreggiata, cioè metà della distanza tra ruote sinistre e destre; questa quantità entra
+    # direttamente nelle matrici di allocazione e riduzione.
     def t(self) -> float:
         """half track width."""
         return self.track_half_width
 
     @property
+    # Espone il raggio ruota con il simbolo `r` usato nelle relazioni tra velocità del corpo, velocità delle ruote e
+    # coppie equivalenti.
     def r(self) -> float:
         """ wheel radius."""
         return self.wheel_radius
 
     @property
+    # Restituisce il passo completo del veicolo a partire dalla configurazione fisica, rendendo disponibile la
+    # distanza longitudinale tra assi quando serve nei calcoli geometrici.
     def wheelbase(self) -> float:
         """Reconstruct total wheelbase from the two half-wheelbase lengths."""
         return self.a + self.b
 
     @property
+    # Restituisce la carreggiata completa, ricostruita dalla semicarreggiata `t`, così il codice può usare sia la
+    # forma compatta del modello sia la misura geometrica completa.
     def track_width(self) -> float:
         """Reconstruct full track width from the stored half-width."""
         return 2.0 * self.track_half_width
 
+    # Controlla che i parametri fisici già trasformati siano numericamente ammissibili, ad esempio positività di
+    # massa, inerzia, dimensioni geometriche e raggio ruota, prima che vengano usati nelle matrici del modello.
     def validate(self) -> None:
         """Check that the derived physical geometry is meaningful.
 
@@ -94,6 +111,8 @@ class CaraccioloPhysicalConfig:
 
 
 @dataclass(frozen=True)
+# Rappresenta i dati grezzi del veicolo letti dal YAML: massa, inerzia, passo, carreggiata e raggio ruota. Da questa
+# struttura viene poi costruita la configurazione fisica nelle grandezze effettivamente usate dalle equazioni.
 class CaraccioloVehicleConfig:
     """Raw vehicle section as declared in the YAML file."""
 
@@ -103,6 +122,8 @@ class CaraccioloVehicleConfig:
     track_width: float
     wheel_radius: float
 
+    # Verifica la coerenza dei dati veicolo letti dal YAML, imponendo valori fisicamente validi per massa, inerzia,
+    # passo, carreggiata e raggio ruota.
     def validate(self) -> None:
         """Validate the directly declared rover dimensions and inertia."""
         if self.mass <= 0.0:
@@ -118,6 +139,8 @@ class CaraccioloVehicleConfig:
 
 
 @dataclass(frozen=True)
+# Contiene i parametri nominali del terreno utilizzati dal modello per i termini resistivi: coefficiente equivalente
+# di attrito, resistenza al rotolamento e gravità.
 class CaraccioloTerrainNominalConfig:
     """Nominal terrain parameters used by the extended plant variants."""
 
@@ -125,6 +148,8 @@ class CaraccioloTerrainNominalConfig:
     terrain_f_r: float
     gravity: float
 
+    # Verifica che i parametri nominali del terreno siano ammissibili, evitando coefficienti o valori di gravità
+    # incompatibili con il modello resistivo.
     def validate(self) -> None:
         """Nominal friction coefficients must be nonnegative."""
         if self.terrain_mu < 0.0:
@@ -136,11 +161,15 @@ class CaraccioloTerrainNominalConfig:
 
 
 @dataclass(frozen=True)
+# Raccoglie i parametri scelti per la formulazione del modello, in particolare `d0`, la distanza del punto di
+# look-ahead che determina output controllato e pseudovelocità.
 class CaraccioloModelingConfig:
     """Modeling choices that do not belong to the rover datasheet itself."""
 
     d0: float
 
+    # Verifica che i parametri di modellazione, in particolare la distanza `d0`, rispettino i vincoli necessari
+    # affinché trasformazioni e output del modello siano ben definiti.
     def validate(self, vehicle: CaraccioloVehicleConfig) -> None:
         """Validate the output-point placement against the rover geometry."""
         if self.d0 <= 0.0:
@@ -150,6 +179,9 @@ class CaraccioloModelingConfig:
 
 
 @dataclass(frozen=True)
+# Contiene guadagni e soglie di validità del feedback linearization: pesi di tracking, limite minimo su eta1, massimo
+# ingresso virtuale, soglia sul condizionamento e tolleranza usata quando la velocità di riferimento è prossima a
+# zero.
 class CaraccioloFLConfig:
     """Parameters for the feedback-linearization tracking branch."""
 
@@ -161,6 +193,8 @@ class CaraccioloFLConfig:
     max_condition_number: float
     reference_speed_epsilon: float
 
+    # Controlla dimensioni, positività e soglie numeriche dei parametri del feedback linearization, così guadagni,
+    # limiti e criteri di validità siano coerenti prima dell'uso.
     def validate(self) -> None:
         """Validate gains and numerical safety thresholds for FL."""
         if self.eta1_min <= 0.0:
@@ -176,6 +210,8 @@ class CaraccioloFLConfig:
 
 
 @dataclass(frozen=True)
+# Raggruppa in un unico oggetto la configurazione fisica, quella del terreno, i parametri di modellazione e quelli del
+# feedback linearization, fornendo al resto del package una sorgente coerente di parametri.
 class CaraccioloConfig:
     """Top-level immutable configuration consumed by the package.
 
@@ -192,6 +228,8 @@ class CaraccioloConfig:
     modeling: CaraccioloModelingConfig
     fl: CaraccioloFLConfig
 
+    # Esegue la validazione complessiva delegando i controlli alle singole sottoconfigurazioni, garantendo che
+    # l'oggetto finale sia coerente in tutte le sue sezioni.
     def validate(self) -> None:
         """Validate every sub-configuration and their cross-consistency."""
         self.vehicle.validate()
@@ -206,6 +244,8 @@ class CaraccioloConfig:
             raise ValueError("physical parameters must match the derived vehicle/modeling parameters")
 
 
+# Restituisce il percorso del file `caracciolo_params.yaml` installato nella directory `share` del package ROS 2,
+# usando `ament_index_python` invece di percorsi assoluti.
 def default_config_path() -> Path:
     """Return the deterministic path of `caracciolo_params.yaml`.
 
@@ -231,6 +271,8 @@ def default_config_path() -> Path:
     raise FileNotFoundError(f"unable to locate deterministic config path for {filename!r}")
 
 
+# Converte i parametri geometrici e inerziali letti dalla sezione `vehicle` nella `CaraccioloPhysicalConfig` usata
+# direttamente dalle equazioni, ricavando anche le quantità compatte necessarie al modello.
 def _build_physical(
     vehicle: CaraccioloVehicleConfig,
     modeling: CaraccioloModelingConfig,
@@ -256,6 +298,8 @@ def _build_physical(
     )
 
 
+# Verifica che una voce del YAML sia effettivamente una mappa/dizionario e solleva un errore esplicito se la struttura
+# della configurazione non corrisponde a quella attesa.
 def _require_mapping(raw: dict[str, Any], key: str) -> dict[str, Any]:
     """Fetch a required YAML subsection and ensure it is a mapping."""
     if key not in raw:
@@ -266,6 +310,8 @@ def _require_mapping(raw: dict[str, Any], key: str) -> dict[str, Any]:
     return value
 
 
+# Estrae un singolo parametro numerico da una sezione del YAML, controllando presenza e tipo prima di convertirlo in
+# `float`; evita che valori mancanti o non numerici raggiungano il modello.
 def _require_number(raw: dict[str, Any], key: str, *, section: str) -> float:
     """Read a required scalar and coerce it to float with a clear error."""
     if key not in raw:
@@ -276,6 +322,8 @@ def _require_number(raw: dict[str, Any], key: str, *, section: str) -> float:
         raise ValueError(f"invalid numeric value for '{section}.{key}'") from exc
 
 
+# Legge dal YAML una sequenza di esattamente due valori numerici e la restituisce come tupla di float; viene usata per
+# parametri bidimensionali come guadagni o limiti associati ai due canali del feedback linearization.
 def _require_tuple2(raw: dict[str, Any], key: str, *, section: str) -> tuple[float, float]:
     """Read a required 2-entry numeric vector used by the FL branch."""
     if key not in raw:
@@ -286,6 +334,9 @@ def _require_tuple2(raw: dict[str, Any], key: str, *, section: str) -> tuple[flo
     return (float(values[0]), float(values[1]))
 
 
+# Carica il YAML Caracciolo, valida la presenza e il tipo delle sezioni richieste, costruisce le dataclass `vehicle`,
+# `terrain`, `modeling` e `feedback_linearization`, deriva la configurazione fisica e restituisce infine una
+# `CaraccioloConfig` già validata.
 def load_config(path: str | Path | None = None) -> CaraccioloConfig:
     """Load, normalize and validate the Caracciolo YAML configuration."""
     config_path = default_config_path() if path is None else Path(path)

@@ -6,6 +6,7 @@ from __future__ import annotations
 import numpy as np
 
 
+# Riporta un angolo nell'intervallo principale [-π, π], evitando salti di 2π nei confronti tra orientamenti.
 def normalize_angle(angle: float) -> float:
     return float(np.arctan2(np.sin(angle), np.cos(angle)))
 

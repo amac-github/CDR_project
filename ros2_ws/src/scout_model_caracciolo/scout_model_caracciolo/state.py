@@ -20,6 +20,8 @@ import numpy as np
 
 
 @dataclass(frozen=True)
+# Rappresenta lo stato ridotto del modello Caracciolo con posa [X, Y, theta] e pseudovelocità [eta1, eta2]. Fornisce
+# una struttura leggibile ma compatibile con il vettore numerico usato da equazioni e simulatore.
 class CaraccioloReducedState:
     """Reduced Caracciolo state.
 
@@ -40,11 +42,15 @@ class CaraccioloReducedState:
     eta1: float = 0.0
     eta2: float = 0.0
 
+    # Converte l'oggetto di stato nel vettore NumPy con l'ordinamento esatto previsto dal modello, così può essere
+    # passato direttamente a integratore, funzioni dinamiche e controllori.
     def as_vector(self) -> np.ndarray:
         """Pack the reduced state into its canonical 5-element vector."""
         return np.array([self.X, self.Y, self.theta, self.eta1, self.eta2], dtype=float)
 
     @classmethod
+    # Ricostruisce l'oggetto di stato a partire da un vettore NumPy, associando ogni componente alla variabile fisica
+    # corretta e rendendo più leggibile il resto del codice.
     def from_vector(cls, vector: np.ndarray) -> "CaraccioloReducedState":
         """Unpack a canonical 5-element vector into a structured state."""
         arr = np.asarray(vector, dtype=float).reshape(-1)
@@ -59,17 +65,22 @@ class CaraccioloReducedState:
         )
 
     @property
+    # Restituisce le tre componenti di posa [X, Y, theta] senza esporre il resto dello stato, utile per tracking,
+    # logging e geometria.
     def pose(self) -> np.ndarray:
         """Return only the planar pose block `[X, Y, theta]`."""
         return np.array([self.X, self.Y, self.theta], dtype=float)
 
     @property
+    # Restituisce il vettore [eta1, eta2] delle pseudovelocità su cui è formulata la dinamica ridotta Caracciolo.
     def pseudovelocity(self) -> np.ndarray:
         """Return the pseudo-velocity block `[eta1, eta2]`."""
         return np.array([self.eta1, self.eta2], dtype=float)
 
 
 @dataclass(frozen=True)
+# Rappresenta lo stato completo usato dal modello dinamicamente esteso: contiene lo stato ridotto e la variabile
+# aggiuntiva necessaria al feedback linearization, mantenendo comunque accesso diretto a posa e pseudovelocità.
 class CaraccioloState:
     """Extended Caracciolo state used by the FL-oriented branch.
 
@@ -89,11 +100,15 @@ class CaraccioloState:
     eta2: float = 0.0
     xi: float = 0.0
 
+    # Converte l'oggetto di stato nel vettore NumPy con l'ordinamento esatto previsto dal modello, così può essere
+    # passato direttamente a integratore, funzioni dinamiche e controllori.
     def as_vector(self) -> np.ndarray:
         """Pack the extended state into its canonical 6-element vector."""
         return np.array([self.X, self.Y, self.theta, self.eta1, self.eta2, self.xi], dtype=float)
 
     @classmethod
+    # Ricostruisce l'oggetto di stato a partire da un vettore NumPy, associando ogni componente alla variabile fisica
+    # corretta e rendendo più leggibile il resto del codice.
     def from_vector(cls, vector: np.ndarray) -> "CaraccioloState":
         """Unpack a canonical 6-element vector into a structured state."""
         arr = np.asarray(vector, dtype=float).reshape(-1)
@@ -109,16 +124,21 @@ class CaraccioloState:
         )
 
     @property
+    # Restituisce le tre componenti di posa [X, Y, theta] senza esporre il resto dello stato, utile per tracking,
+    # logging e geometria.
     def pose(self) -> np.ndarray:
         """Return only the planar pose block `[X, Y, theta]`."""
         return np.array([self.X, self.Y, self.theta], dtype=float)
 
     @property
+    # Restituisce il vettore [eta1, eta2] delle pseudovelocità su cui è formulata la dinamica ridotta Caracciolo.
     def pseudovelocity(self) -> np.ndarray:
         """Return the pseudo-velocity block `[eta1, eta2]`."""
         return np.array([self.eta1, self.eta2], dtype=float)
 
     @property
+    # Estrae dallo stato esteso un `CaraccioloReducedState`, così le funzioni scritte per il modello ridotto possono
+    # essere riutilizzate anche nel ramo di feedback linearization.
     def reduced(self) -> CaraccioloReducedState:
         """Drop the dynamic-extension state and expose the reduced view.
 

@@ -26,6 +26,8 @@ from scout_model_caracciolo.reduction import (
 from scout_model_caracciolo.state import CaraccioloState
 
 
+# Incapsula il plant dinamico ridotto Caracciolo. Usa la configurazione fisica e del terreno per calcolare
+# accelerazioni, derivata dello stato e integrazione numerica del sistema soggetto alle coppie equivalenti applicate.
 class CaraccioloPlant:
     """Caracciolo plant with dynamic extension.
 
@@ -41,6 +43,8 @@ class CaraccioloPlant:
     studies without changing the controller interface.
     """
 
+    # Memorizza la configurazione del plant e i parametri di disturbo del terreno usati dalla dinamica, mantenendo
+    # separato il modello effettivamente simulato dai parametri eventualmente assunti dal controllore.
     def __init__(
         self,
         config: CaraccioloConfig | None = None,
@@ -67,6 +71,8 @@ class CaraccioloPlant:
         self.config.validate()
         self.plant_config.validate()
 
+    # Restituisce lo stato ridotto iniziale nullo nel formato [X, Y, theta, eta1, eta2], usato quando non viene
+    # fornita una condizione iniziale costruita dallo scenario.
     def default_state(self) -> CaraccioloState:
         """Return a numerically safe default initial state.
 
@@ -75,6 +81,8 @@ class CaraccioloPlant:
         """
         return CaraccioloState(eta1=max(self.config.fl.eta1_min, 0.1))
 
+    # Calcola il vettore di disturbo equivalente dovuto al terreno per lo stato corrente, usando coefficienti di
+    # attrito e resistenza al rotolamento. Questo contributo viene sommato ai termini dinamici del modello ridotto.
     def terrain_disturbance(self, state: CaraccioloState | np.ndarray) -> TerrainDisturbance:
         """Return the reduced disturbance acting on the current state.
 
@@ -90,6 +98,8 @@ class CaraccioloPlant:
             config=self.plant_config,
         )
 
+    # Calcola eta_dot risolvendo l'equazione dinamica ridotta M_c eta_dot = B_c tau - h_c - d_terrain. È il passaggio
+    # che trasforma le due coppie equivalenti applicate nelle accelerazioni delle pseudovelocità.
     def reduced_acceleration(self, state: CaraccioloState | np.ndarray, control: np.ndarray) -> np.ndarray:
         """Compute the actual reduced acceleration `[eta1_dot, eta2_dot]`.
 
@@ -130,6 +140,8 @@ class CaraccioloPlant:
             config=self.plant_config,
         )
 
+    # Costruisce la derivata completa dello stato ridotto: usa le pseudovelocità per propagare [X, Y, theta] e chiama
+    # `reduced_acceleration` per ottenere [eta1_dot, eta2_dot].
     def derivative(self, state: CaraccioloState | np.ndarray, control: np.ndarray) -> np.ndarray:
         """Return the time derivative of the full six-state plant.
 
@@ -171,6 +183,8 @@ class CaraccioloPlant:
         )
 
 
+    # Integra il plant per un intervallo `dt` con Runge-Kutta del quarto ordine mantenendo costante il comando di
+    # coppia durante i quattro sottopassi, e restituisce il nuovo stato con l'angolo normalizzato.
     def step_rk4(self, state: CaraccioloState | np.ndarray, control: np.ndarray, dt: float) -> CaraccioloState:
         """Advance the plant with one classical fourth-order Runge-Kutta step."""
         x0 = state.as_vector() if isinstance(state, CaraccioloState) else np.asarray(state, dtype=float).reshape(-1)

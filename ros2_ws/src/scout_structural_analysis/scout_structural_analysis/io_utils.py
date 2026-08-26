@@ -17,6 +17,8 @@ from typing import Any
 import numpy as np
 
 
+# Gestisce `_json_ready` nelle operazioni di input/output dell'analisi strutturale, occupandosi di conversione,
+# lettura o scrittura dei risultati.
 def _json_ready(value: Any) -> Any:
     """Convert NumPy objects to JSON-compatible values."""
 
@@ -31,6 +33,8 @@ def _json_ready(value: Any) -> Any:
     return value
 
 
+# Salva su file JSON il risultato di una singola analisi strutturale. Crea la cartella di destinazione se necessario,
+# converte il contenuto in formato serializzabile e scrive il file con indentazione leggibile.
 def save_analysis_result(
     result: dict[str, Any],
     output_file: str | Path,
@@ -52,6 +56,8 @@ def save_analysis_result(
     return destination
 
 
+# Carica da un file JSON un risultato di analisi strutturale precedentemente salvato e lo restituisce come struttura
+# Python da usare nella generazione del report complessivo.
 def load_analysis_result(input_file: str | Path) -> dict[str, Any]:
     """Load and minimally validate a structural-analysis result."""
 

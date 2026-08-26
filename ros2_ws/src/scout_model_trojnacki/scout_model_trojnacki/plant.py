@@ -34,6 +34,9 @@ Array = np.ndarray
 
 
 @dataclass(frozen=True)
+# Raccoglie i blocchi in cui viene suddiviso lo stato completo del plant fisico: posa, velocità del corpo, velocità
+# angolari delle quattro ruote e correnti dei quattro motori. Serve a rendere leggibili le equazioni senza perdere
+# l'ordinamento del vettore di stato.
 class StateBlocks:
     pose: Array
     body_velocity: Array
@@ -41,38 +44,57 @@ class StateBlocks:
     current: Array
 
 
+# Implementa il plant fisico wheel-by-wheel di Trojnacki. A partire dalle quattro tensioni motore calcola correnti,
+# coppie, dinamica ruote, slip, forze Dugoff ai contatti, risultante sul corpo e infine evoluzione della posa.
 class TrojnackiPlant:
     state_size = 14
     input_size = 4
 
+    # Memorizza i parametri fisici e numerici del modello e prepara le quantità geometriche costanti dei quattro
+    # contatti, così i calcoli di cinematica ruota, forze e momenti possono essere eseguiti in modo coerente a ogni
+    # passo.
     def __init__(self, parameters: TrojnackiParameters | None = None, *, parameter_file: str | Path | None = None):
         self.params = parameters or load_parameters(parameter_file)
 
     @staticmethod
+    # Concatena i quattro blocchi fisici dello stato in un unico vettore NumPy con l'ordinamento previsto
+    # dall'integratore e dalle funzioni dinamiche.
     def pack(pose: Array, body_velocity: Array, wheel_speed: Array, current: Array) -> Array:
         return np.concatenate(tuple(np.asarray(block, dtype=float).reshape(-1) for block in (pose, body_velocity, wheel_speed, current)))
 
     @staticmethod
+    # Separa il vettore di stato nei blocchi `StateBlocks`, permettendo alle equazioni di lavorare direttamente con
+    # posa, velocità corpo, ruote e correnti.
     def unpack(state: Array) -> StateBlocks:
         x = np.asarray(state, dtype=float).reshape(14)
         return StateBlocks(x[:3], x[3:6], x[6:10], x[10:14])
 
+    # Crea una copia del plant modificando soltanto i parametri elettrici del drive, così è possibile simulare
+    # mismatch su resistenza e contro-EMF senza cambiare geometria, pneumatici o parametri meccanici.
     def clone_with_electrical_parameters(self, *, resistance: float, back_emf: float) -> "TrojnackiPlant":
         return TrojnackiPlant(self.params.with_electrical_parameters(resistance=resistance, back_emf=back_emf))
 
+    # Costruisce la matrice di ingresso affine del modello, mostrando che le quattro tensioni agiscono direttamente
+    # solo sulle derivate delle correnti motore attraverso l'induttanza del drive.
     def input_matrix(self) -> Array:
         matrix = np.zeros((14, 4))
         matrix[10:14, :] = np.eye(4) / self.params.drive.inductance
         return matrix
 
+    # Calcola la dinamica autonoma del plant ponendo a zero le tensioni. È il termine f(x) della forma affine x_dot =
+    # f(x) + G u usata nelle analisi strutturali e nelle verifiche del modello.
     def drift(self, state: Array) -> Array:
         return self.dynamics(state, np.zeros(4))
 
+    # Calcola per ogni ruota la velocità locale del punto di contatto nel frame del corpo, combinando velocità
+    # traslazionale e contributo di imbardata in funzione della posizione geometrica della ruota.
     def _wheel_kinematics(self, blocks: StateBlocks) -> tuple[Array, Array]:
         positions = self.params.geometry.wheel_positions
         vx, vy, yaw_rate = blocks.body_velocity
         return vx - yaw_rate * positions[:, 1], vy + yaw_rate * positions[:, 0]
 
+    # Calcola slip longitudinale e laterale confrontando la velocità periferica della ruota con la velocità locale del
+    # contatto, applicando le regolarizzazioni numeriche necessarie vicino alla velocità nulla.
     def _slip(self, longitudinal_velocity: Array, lateral_velocity: Array, wheel_speed: Array) -> tuple[Array, Array, Array]:
         radius = self.params.geometry.wheel_radius
         circumferential = radius * wheel_speed
@@ -87,6 +109,8 @@ class TrojnackiPlant:
         slip_velocity = np.column_stack((longitudinal_velocity - circumferential, lateral_velocity))
         return slip_ratio, slip_angle, slip_velocity
 
+    # Calcola i carichi verticali sulle quattro ruote a partire da peso, geometria e accelerazioni del corpo,
+    # includendo il trasferimento di carico longitudinale e laterale previsto dal modello.
     def _normal_loads(self, acceleration: Array) -> Array:
         p = self.params
         ax, ay = acceleration
@@ -99,6 +123,8 @@ class TrojnackiPlant:
         loads = np.maximum(loads, minimum)
         return loads * (p.body.mass * p.body.gravity / np.sum(loads))
 
+    # Applica il modello di pneumatico Dugoff per trasformare slip, rigidezze, carico normale e coefficiente di
+    # attrito nelle forze longitudinali e laterali generate da ciascun contatto.
     def _dugoff_forces(self, normal_load: Array, slip_ratio: Array, slip_angle: Array, longitudinal_velocity: Array) -> tuple[Array, Array]:
         tire = self.params.tire
         tangent = np.tan(slip_angle)
@@ -112,6 +138,9 @@ class TrojnackiPlant:
         denominator = np.maximum(1.0 - slip_ratio, 0.05)
         return longitudinal_term * saturation / denominator, -lateral_term * saturation / denominator
 
+    # Esegue il calcolo completo del contatto ruota-terreno per lo stato corrente: cinematica locale, slip, carichi
+    # normali e forze Dugoff. Restituisce le grandezze di contatto usate successivamente nella dinamica di ruote e
+    # corpo.
     def contact(self, state: Array) -> dict[str, Array]:
         """Solve the acceleration/load closure and return wheel-contact data."""
         blocks = self.unpack(state)
@@ -155,6 +184,8 @@ class TrojnackiPlant:
             "T_Aiz": yaw_moment,
         }
 
+    # Converte le forze longitudinali calcolate al contatto nelle coppie resistenti applicate alle singole ruote,
+    # includendo raggio ruota e resistenza al rotolamento.
     def _wheel_load_from_contact(self, blocks: StateBlocks, data: dict[str, Array]) -> Array:
         radius = self.params.geometry.wheel_radius
         rolling = data["F_Aiz"] * radius * self.params.wheel.rolling_resistance * np.tanh(
@@ -162,15 +193,21 @@ class TrojnackiPlant:
         )
         return data["F_Aix"] * radius + rolling
 
+    # Espone pubblicamente il calcolo delle coppie di carico ruota a partire da un risultato di contatto già
+    # disponibile, evitando di ricalcolare slip e forze.
     def wheel_load_from_contact(self, state: Array, contact: dict[str, Array]) -> Array:
         """Return the four resisting wheel torques for a precomputed contact."""
         return self._wheel_load_from_contact(self.unpack(state), contact)
 
+    # Calcola direttamente le coppie resistenti sulle quattro ruote a partire dallo stato, richiamando internamente il
+    # modello di contatto quando il risultato non è già disponibile.
     def wheel_load(self, state: Array) -> Array:
         """Return the four resisting wheel torques."""
         contact = self.contact(state)
         return self.wheel_load_from_contact(state, contact)
 
+    # Calcola la derivata completa dello stato sotto le quattro tensioni applicate: dinamica elettrica delle correnti,
+    # coppie motore, accelerazioni ruota, forze di contatto, accelerazioni del corpo e cinematica della posa.
     def dynamics(self, state: Array, voltage: Array) -> Array:
         blocks = self.unpack(state)
         voltage = np.asarray(voltage, dtype=float).reshape(4)
@@ -203,9 +240,14 @@ class TrojnackiPlant:
         ) / p.drive.inductance
         return self.pack(pose_dot, body_dot, wheel_dot, current_dot)
 
+    # Calcola e raccoglie in un'unica struttura le principali grandezze fisiche istantanee del plant, come contatto,
+    # slip, carichi, forze e segnali del drive, senza avanzare la simulazione. Viene usato per diagnostica e analisi
+    # dei risultati.
     def snapshot(self, state: Array) -> dict[str, Array]:
         return self.contact(state)
 
+    # Integra il plant fisico per un passo `dt` con Runge-Kutta del quarto ordine, mantenendo costanti le quattro
+    # tensioni durante i sottopassi e restituendo lo stato aggiornato con heading normalizzato.
     def rk4(self, state: Array, voltage: Array, dt: float) -> Array:
         x = np.asarray(state, dtype=float)
         u = np.asarray(voltage, dtype=float)

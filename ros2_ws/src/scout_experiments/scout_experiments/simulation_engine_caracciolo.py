@@ -12,6 +12,8 @@ import numpy as np
 from scout_controllers.control_types import ReferenceSample
 
 
+# Raccoglie tempo, stati, riferimenti, segnali e diagnostiche prodotti da una simulazione Caracciolo per consentire
+# analisi e grafici senza rieseguire il plant.
 @dataclass
 class SimulationResult:
     """Histories required by the plotting code."""
@@ -23,14 +25,20 @@ class SimulationResult:
     diagnostics: dict[str, np.ndarray]
 
 
+# Motore generico del closed loop Caracciolo: genera il riferimento, chiama il controllore, integra il modello e
+# registra i segnali a ogni passo.
 class ClosedLoopSimulator:
     """Connect one Caracciolo model, controller and trajectory generator."""
 
+    # Inizializza `ClosedLoopSimulator` memorizzando i parametri di costruzione (model, controller, trajectory) e
+    # preparando cache, guadagni o stato interno necessari ai passi successivi.
     def __init__(self, model, controller, trajectory) -> None:
         self.model = model
         self.controller = controller
         self.trajectory = trajectory
 
+    # Integra una dinamica continua con Runge-Kutta del quarto ordine mantenendo costante il comando durante i
+    # quattro sottopassi.
     def _rk4_step(self, state: np.ndarray, voltage: np.ndarray, dt: float) -> np.ndarray:
         k1 = self.model.state_derivative(state, voltage)
         k2 = self.model.state_derivative(state + 0.5 * dt * k1, voltage)
@@ -38,18 +46,24 @@ class ClosedLoopSimulator:
         k4 = self.model.state_derivative(state + dt * k3, voltage)
         return state + dt * (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0
 
+    # Avanza il plant di un passo usando, se disponibile, il metodo di integrazione specifico del bridge; altrimenti
+    # applica l'integratore generico.
     def _advance_state(self, state: np.ndarray, step, dt: float) -> np.ndarray:
         integrate = getattr(self.model, "integrate_control_step", None)
         if callable(integrate):
             return np.asarray(integrate(state, step, dt), dtype=float)
         return self._rk4_step(state, step.voltage, dt)
 
+    # Estrae la posa dal modello tramite il bridge quando disponibile, mantenendo il simulatore indipendente dalla
+    # struttura interna dello stato.
     def _pose_from_state(self, state: np.ndarray) -> np.ndarray:
         converter = getattr(self.model, "pose_from_state", None)
         if callable(converter):
             return np.asarray(converter(state), dtype=float)
         return np.asarray(state[:3], dtype=float)
 
+    # Richiede al generatore il campione di riferimento del tempo corrente, passando anche stato e riferimento ruota
+    # quando il task ne dipende.
     @staticmethod
     def _scenario_reference(reference: ReferenceSample) -> dict[str, np.ndarray] | None:
         required = ("x", "y", "yaw", "z")
@@ -60,6 +74,8 @@ class ClosedLoopSimulator:
             "lookahead_output": np.asarray(reference.z, dtype=float).reshape(2),
         }
 
+    # Esegue l'intero ciclo temporale closed-loop: inizializza lo stato, genera riferimenti, calcola il controllo,
+    # registra segnali e integra fino alla durata dello scenario.
     def run(
         self,
         *,

@@ -23,6 +23,9 @@ from .references import circle_path
 WHEEL_NAMES = ("FL", "FR", "RL", "RR")
 
 
+# Simula lo stesso controllore di path following su due plant: un uniciclo ideale e un modello semplificato con skid.
+# Il confronto serve a mostrare come scorrimento laterale e riduzione della velocità angolare producano una
+# traiettoria diversa anche a parità di comando.
 def _simulate_ideal_and_skid(dt: float, geometry: Geometry, duration: float = 34.0) -> dict[str, np.ndarray]:
     """Run the same path controller on an ideal unicycle and on a simple skid surrogate."""
     time = np.arange(0.0, duration + 0.5 * dt, dt)
@@ -43,6 +46,9 @@ def _simulate_ideal_and_skid(dt: float, geometry: Geometry, duration: float = 34
             rk4_step(ideal[index], dt, lambda state: kinematic_derivative(state, command))
         )
 
+        # Definisce la dinamica del plant semplificato con skid usato nel confronto: aggiunge una velocità laterale
+        # dipendente dal comando angolare e riduce la velocità di imbardata effettiva rispetto a quella richiesta dal
+        # controllore.
         def skid_derivative(state: np.ndarray) -> np.ndarray:
             theta = state[2]
             lateral_speed = 0.20 * command.second + 0.04 * np.sin(0.55 * time[index])
@@ -61,6 +67,9 @@ def _simulate_ideal_and_skid(dt: float, geometry: Geometry, duration: float = 34
     return {"ideal": ideal, "skid": skid}
 
 
+# Disegna una vista dall'alto semplificata dello Scout Mini usando passo e carreggiata della geometria, posiziona le
+# quattro ruote e restituisce le coordinate dei loro centri per permettere alle figure successive di aggiungere frecce
+# e annotazioni sui contatti.
 def _draw_scout_top_view(ax: plt.Axes, geometry: Geometry) -> dict[str, np.ndarray]:
     """Draw a compact top view of the Scout Mini and return the wheel centres."""
     half_length = 0.5 * geometry.wheelbase
@@ -93,6 +102,9 @@ def _draw_scout_top_view(ax: plt.Axes, geometry: Geometry) -> dict[str, np.ndarr
     return wheels
 
 
+# Genera la figura che evidenzia l'incompatibilità del puro rotolamento laterale delle quattro ruote durante una
+# curva. Calcola i residui laterali ai quattro contatti per una rotazione unitaria e mostra che anteriori e posteriori
+# richiedono skid di segno opposto.
 def _save_constraint_conflict(path: Path, geometry: Geometry, dpi: int) -> None:
     residuals = wheel_lateral_residuals(0.0, 1.0, geometry)
     figure, axes = plt.subplots(1, 2, figsize=(13.33, 7.5), gridspec_kw={"width_ratios": [1.1, 0.9]})
@@ -150,6 +162,9 @@ def _save_constraint_conflict(path: Path, geometry: Geometry, dpi: int) -> None:
     plt.close(figure)
 
 
+# Genera la figura relativa alla rotazione sul posto. Calcola per ciascuna ruota la velocità longitudinale richiesta e
+# il residuo laterale, mostrando che una rotazione a raggio nullo con quattro ruote fisse richiede necessariamente
+# scorrimento laterale.
 def _save_zero_radius_turn(path: Path, geometry: Geometry, dpi: int) -> None:
     wheel_speeds = wheel_longitudinal_speeds(0.0, 1.0, geometry) / geometry.wheel_radius
     lateral_residuals = wheel_lateral_residuals(0.0, 1.0, geometry)
@@ -189,6 +204,9 @@ def _save_zero_radius_turn(path: Path, geometry: Geometry, dpi: int) -> None:
     plt.close(figure)
 
 
+# Confronta graficamente il path following dell'uniciclo ideale con quello del plant semplificato con skid. Mostra sia
+# le traiettorie nel piano sia l'errore cross-track lungo l'ascissa curvilinea, evidenziando l'errore persistente
+# introdotto dallo skid.
 def _save_ideal_vs_skid(path: Path, geometry: Geometry, dt: float, dpi: int) -> None:
     comparison = _simulate_ideal_and_skid(dt, geometry)
     path_function = circle_path(radius=2.0)
@@ -226,6 +244,9 @@ def _save_ideal_vs_skid(path: Path, geometry: Geometry, dt: float, dpi: int) -> 
     plt.close(figure)
 
 
+# Funzione di ingresso del modulo: crea la cartella di output e genera in sequenza le tre figure usate per documentare
+# i limiti dell'approssimazione a uniciclo dello Scout Mini: vincoli laterali incompatibili, rotazione sul posto e
+# confronto ideale-versus-skid.
 def save_model_limit_figures(output_dir: Path, dpi: int, geometry: Geometry, dt: float) -> None:
     """Generate the three model-limit figures used in the presentation."""
     output_dir.mkdir(parents=True, exist_ok=True)

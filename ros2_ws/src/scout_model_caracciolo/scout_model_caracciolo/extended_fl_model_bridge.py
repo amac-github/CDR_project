@@ -28,6 +28,9 @@ from scout_model_caracciolo.reference_manager import CaraccioloReferenceManager,
 from scout_model_caracciolo.state import CaraccioloState
 
 
+# Fa da adattatore tra il simulatore generico e il modello Caracciolo esteso usato dal feedback linearization.
+# Centralizza stato a 6 variabili, riferimento, dinamica, integrazione e conversioni verso segnali fisici e
+# diagnostici.
 class CaraccioloExtendedFLModelBridge:
     """Bridge for the extended six-state plant used by feedback linearization.
 
@@ -38,6 +41,8 @@ class CaraccioloExtendedFLModelBridge:
     dynamic feedback unchanged.
     """
 
+    # Memorizza la configurazione del modello e inizializza le variabili ausiliarie del bridge, in particolare quelle
+    # necessarie a mantenere continuità nei riferimenti e nei calcoli lungo la simulazione.
     def __init__(
         self,
         config: CaraccioloConfig | None = None,
@@ -68,17 +73,23 @@ class CaraccioloExtendedFLModelBridge:
         )
         self.reference_manager = CaraccioloReferenceManager(self.config)
 
+    # Restituisce lo stato esteso iniziale nullo nel formato previsto dal modello FL, così il simulatore dispone
+    # sempre di un vettore con dimensione e ordinamento coerenti.
     def default_state(self) -> np.ndarray:
         """Return the plant default state in canonical vector form."""
         return self.plant.default_state().as_vector()
 
     @staticmethod
+    # Legge in modo sicuro un valore opzionale dalla struttura dati del path, restituendo un default quando la chiave
+    # non è disponibile. Serve a uniformare scenari di trajectory tracking e path following senza duplicare controlli.
     def _path_value(path_data: dict[str, Any], key: str) -> Any:
         """Fetch a required path-metadata field with a clear error message."""
         if key not in path_data:
             raise KeyError(f"Caracciolo FL reference is missing required path_data['{key}']")
         return path_data[key]
 
+    # Costruisce lo stato iniziale del modello esteso a partire dal riferimento del primo istante, inizializzando posa
+    # e variabili dinamiche in modo compatibile con il riferimento imposto al feedback linearization.
     def initial_state_from_reference(self, reference: CaraccioloReferenceSample) -> np.ndarray:
         """Build the extended state from the shared physical initial condition."""
         path_data = dict(reference.path_data)
@@ -125,6 +136,8 @@ class CaraccioloExtendedFLModelBridge:
             xi=float(xi),
         ).as_vector()
 
+    # Reimposta le variabili interne che devono ripartire da zero a ogni nuovo esperimento, evitando che informazioni
+    # temporali o geometriche di una simulazione precedente influenzino quella successiva.
     def reset_runtime_state(self, state: np.ndarray | None = None) -> None:
         """Reset bridge-side runtime memory.
 
@@ -133,10 +146,14 @@ class CaraccioloExtendedFLModelBridge:
         """
         self.reference_manager.reset()
 
+    # Calcola la derivata dello stato esteso applicando l'ingresso virtuale del feedback linearization e i parametri
+    # del plant. È la funzione continua che descrive la dinamica effettivamente integrata dal bridge.
     def state_derivative(self, state: np.ndarray, virtual_input: np.ndarray) -> np.ndarray:
         """Delegate state-derivative evaluation to the extended plant."""
         return self.plant.derivative(state, virtual_input)
 
+    # Estrae l'ingresso virtuale dal `CaraccioloExtendedFLControlStep` e integra `state_derivative` per un intervallo
+    # `dt`, ottenendo il nuovo stato del plant da restituire al simulatore.
     def integrate_control_step(self, state: np.ndarray, step: CaraccioloExtendedFLControlStep, dt: float) -> np.ndarray:
         """Advance the plant by one RK4 step using the FL virtual input."""
         virtual_input = getattr(step, "virtual_input", None)
@@ -144,11 +161,15 @@ class CaraccioloExtendedFLModelBridge:
             raise ValueError("Caracciolo FL control step must expose virtual_input explicitly")
         return self.plant.step_rk4(state, virtual_input, dt).as_vector()
 
+    # Estrae le prime tre componenti dello stato esteso come posa [x, y, theta], permettendo al simulatore di trattare
+    # il modello FL come gli altri modelli nonostante abbia stati interni aggiuntivi.
     def pose_from_state(self, state: np.ndarray) -> np.ndarray:
         """Extract `[X, Y, theta]` from the full state vector."""
         car_state = CaraccioloState.from_vector(state)
         return car_state.pose.copy()
 
+    # Ricostruisce dal vettore di stato esteso le grandezze cinematiche del corpo, in particolare velocità lineare e
+    # yaw rate, necessarie per confronti, riferimenti ruota e diagnostiche.
     def body_from_state(self, state: np.ndarray) -> np.ndarray:
         """Return the bridge body view `[v_x, omega_z]`.
 
@@ -159,6 +180,8 @@ class CaraccioloExtendedFLModelBridge:
         omega_z = -car_state.eta2 / self.plant_config.physical.d0
         return np.array([car_state.eta1, omega_z], dtype=float)
 
+    # Trasforma il riferimento cinematico del corpo nelle quattro velocità ruota equivalenti secondo la geometria del
+    # rover. Questi valori servono soprattutto a mantenere coerenti log e confronti con gli altri controllori.
     def body_to_wheel_reference(
         self,
         v_ref: float,
@@ -183,6 +206,8 @@ class CaraccioloExtendedFLModelBridge:
         )
 
 
+    # Converte il riferimento generico dello scenario nella struttura completa richiesta dal ramo FL, aggiungendo le
+    # quantità del punto di look-ahead e gestendo in modo uniforme posture, trajectory tracking e path following.
     def make_reference(
         self,
         *,
@@ -254,6 +279,9 @@ class CaraccioloExtendedFLModelBridge:
             path_data=path_data,
         )
 
+    # Costruisce la catena di riferimento dell'output controllato z e delle sue derivate fino al jerk a partire dal
+    # riferimento del corpo. Questa è la catena usata direttamente dalla legge di tracking e dalla linearizzazione
+    # input-output.
     def make_output_reference(
         self,
         *,
@@ -307,6 +335,8 @@ class CaraccioloExtendedFLModelBridge:
 
 
 
+    # Ricava dallo stato le grandezze da registrare durante la simulazione, come posa, velocità del corpo, output di
+    # look-ahead e altri segnali interni necessari a grafici e diagnostica del ramo FL.
     def compute_signals(
         self, state: np.ndarray, reference: CaraccioloReferenceSample | None = None
     ) -> dict[str, np.ndarray]:

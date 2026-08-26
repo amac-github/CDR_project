@@ -33,10 +33,13 @@ from scout_model_trojnacki import TrojnackiPlant
 Array=np.ndarray
 
 
+# Normalizza l'angolo nell'intervallo principale per rendere continui gli errori di orientamento del controllore.
 def wrap(a: float) -> float:
     return (float(a)+math.pi)%(2*math.pi)-math.pi
 
 
+# Raccoglie i guadagni dell'outer loop e dei diversi inner loop usati quando i controllori Trojnacki pilotano
+# direttamente il plant fisico.
 @dataclass
 class PhysicalGains:
     kx: float=1.8
@@ -55,8 +58,12 @@ class PhysicalGains:
     kb_bounds: tuple[float,float]=(0.05,1.5)
 
 
+# Implementa la base comune dei controllori sul plant fisico: genera riferimenti di posa, corpo, ruote e correnti e
+# prepara le grandezze condivise dai diversi metodi.
 class PhysicalTrojnackiController:
     name='base'
+    # Inizializza `PhysicalTrojnackiController` memorizzando i parametri di costruzione (model, gains) e preparando
+    # cache, guadagni o stato interno necessari ai passi successivi.
     def __init__(self, model: TrojnackiPlant, gains: PhysicalGains|None=None):
         self.model=model
         self.g=gains or PhysicalGains()
@@ -68,6 +75,8 @@ class PhysicalTrojnackiController:
         self.last={}
         self._theta_dot=np.zeros(2)
 
+    # Calcola il riferimento di velocità del corpo a partire dall'errore di posa, combinando feedforward del task e
+    # feedback geometrico dell'outer loop.
     def _outer(self,state,sample):
         b=self.model.unpack(state)
         x,y,psi=b.pose
@@ -94,6 +103,8 @@ class PhysicalTrojnackiController:
         wl=(v-half*om)/r; wr=(v+half*om)/r
         return np.array([wl,wr,wl,wr]), np.array([ex,ey,eth]), np.array([v,om])
 
+    # Stima una derivata numerica filtrata del segnale di riferimento, riducendo il rumore che entrerebbe negli
+    # inner loop dinamici.
     def _filtered_derivative(self,value,previous,previous_derivative,dt):
         if previous is None:
             raw=np.zeros_like(value)
@@ -106,6 +117,8 @@ class PhysicalTrojnackiController:
             derivative=previous_derivative+a*(raw-previous_derivative)
         return derivative
 
+    # Costruisce in cascata riferimenti di velocità corpo, velocità ruota, accelerazioni e correnti richiesti dal
+    # controllore fisico al passo corrente.
     def _references(self,state,sample,dt):
         b=self.model.unpack(state)
         wref,epose,body_cmd=self._outer(state,sample)
@@ -118,12 +131,18 @@ class PhysicalTrojnackiController:
         self.prev_wref=wref.copy(); self.prev_wref_dot=wref_dot.copy(); self.prev_iref=iref.copy()
         return b,wref,wref_dot,iref,iref_dot,zw,epose,body_cmd,load
 
+    # Hook chiamato dopo l'integrazione del plant per aggiornare eventuali parametri adattativi; nella classe base
+    # non introduce adattamento.
     def adapt_after_step(self,*args):
         pass
 
 
+# Implementa il computed torque sul plant fisico, usando il modello nominale per compensare la dinamica meccanica ed
+# elettrica e produrre quattro tensioni motore.
 class ComputedTorquePhysical(PhysicalTrojnackiController):
     name='computed_torque'
+    # Calcola le quattro tensioni del computed torque fisico a partire da stato e riferimenti, compensando contro-
+    # EMF, resistenza e dinamica ruota prevista.
     def command(self,state,sample,dt):
         b,wref,wref_dot,iref,iref_dot,zw,epose,body_cmd,load=self._references(state,sample,dt)
         p=self.model.params; zi=b.current-iref
@@ -136,8 +155,12 @@ class ComputedTorquePhysical(PhysicalTrojnackiController):
         return np.clip(u,-self.g.voltage_limit,self.g.voltage_limit)
 
 
+# Implementa il backstepping fisico in cascata corpo-ruote-correnti, stabilizzando progressivamente ogni errore
+# prima di calcolare le tensioni motore.
 class BacksteppingPhysical(PhysicalTrojnackiController):
     name='backstepping'
+    # Propaga il backstepping lungo i livelli meccanico ed elettrico e restituisce le quattro tensioni necessarie a
+    # stabilizzare corpo, ruote e correnti.
     def command(self,state,sample,dt):
         b,wref,wref_dot,iref,iref_dot,zw,epose,body_cmd,load=self._references(state,sample,dt)
         p=self.model.params; zi=b.current-iref
@@ -148,8 +171,12 @@ class BacksteppingPhysical(PhysicalTrojnackiController):
         return np.clip(u,-self.g.voltage_limit,self.g.voltage_limit)
 
 
+# Estende il backstepping fisico con stima online dei parametri elettrici incerti, mantenendo le stime entro limiti
+# fisicamente ammissibili.
 class AdaptiveBacksteppingPhysical(BacksteppingPhysical):
     name='adaptive_backstepping'
+    # Calcola le tensioni usando le stime correnti dei parametri elettrici e salva i regressori necessari
+    # all'aggiornamento adattativo dopo il passo di simulazione.
     def command(self,state,sample,dt):
         b,wref,wref_dot,iref,iref_dot,zw,epose,body_cmd,load=self._references(state,sample,dt)
         p=self.model.params; zi=b.current-iref
@@ -166,6 +193,8 @@ class AdaptiveBacksteppingPhysical(BacksteppingPhysical):
                    'body_cmd':body_cmd,'theta_hat':self.theta_hat.copy(),'theta_dot':self._theta_dot.copy(),
                    'z_w':zw,'z_i':zi}
         return np.clip(u,-self.g.voltage_limit,self.g.voltage_limit)
+    # Aggiorna le stime dei parametri elettrici usando errore osservato e regressori memorizzati, quindi applica la
+    # proiezione nei limiti ammessi.
     def adapt_after_step(self,state,voltage,next_state,dt):
         self.theta_hat += dt*self._theta_dot
         self.theta_hat[0]=np.clip(self.theta_hat[0],*self.g.R_bounds)
@@ -176,5 +205,7 @@ CONTROLLERS={'computed_torque':ComputedTorquePhysical,
              'backstepping':BacksteppingPhysical,
              'adaptive_backstepping':AdaptiveBacksteppingPhysical}
 
+# Factory che istanzia il controllore fisico richiesto dal nome, condividendo plant nominale e guadagni senza
+# duplicare la logica di selezione.
 def create_physical_controller(name,model):
     return CONTROLLERS[name](model)

@@ -11,6 +11,8 @@ from typing import Any
 import numpy as np
 
 
+# Struttura dati comune che raccoglie posa, velocità, accelerazioni e metadati del riferimento passato ai diversi
+# controllori.
 @dataclass
 class ReferenceSample:
     """Reference pose, body motion and wheel motion at one simulation instant."""
@@ -29,6 +31,8 @@ class ReferenceSample:
     wheel_alpha: np.ndarray = field(default_factory=lambda: np.zeros(4, dtype=float))
     path_data: dict[str, Any] = field(default_factory=dict)
 
+    # Crea una copia indipendente del campione di riferimento, duplicando gli array per evitare modifiche
+    # accidentali condivise tra generatori e controllori.
     def copy(self) -> "ReferenceSample":
         """Return an independent copy of the mutable arrays and path metadata."""
         return ReferenceSample(

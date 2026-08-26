@@ -13,6 +13,7 @@ from .model import AdaptiveEstimates, Command, PathFrame, PlantParameters, Reduc
 from .references import PathFunction
 
 
+# Raccoglie i limiti massimi applicabili ai comandi cinematici e dinamici del controllore.
 @dataclass(frozen=True)
 class ControllerLimits:
     max_v: float = 1.2
@@ -21,6 +22,7 @@ class ControllerLimits:
     max_yaw_torque: float = 35.0
 
 
+# Raccoglie i guadagni utilizzati dai controllori cinematici per path following, trajectory tracking e controllo di postura.
 @dataclass(frozen=True)
 class KinematicGains:
     path_normal: float = 1.4
@@ -34,6 +36,7 @@ class KinematicGains:
     lookahead: float = 0.35
 
 
+# Raccoglie i guadagni utilizzati dai controllori dinamici, inclusi computed torque, backstepping e adattamento parametrico.
 @dataclass(frozen=True)
 class DynamicGains:
     velocity: float = 6.0
@@ -50,6 +53,7 @@ class DynamicGains:
     p_yaw: float = 1.0
 
 
+# Rappresenta il risultato del controllo dinamico, includendo comando calcolato, comando applicato, saturazioni e dati diagnostici.
 @dataclass(frozen=True)
 class TorqueResult:
     raw: Command
@@ -60,19 +64,23 @@ class TorqueResult:
     desired_acceleration: Command
 
 
+# Costruisce il vettore di errore per il path following a partire dall'errore trasversale e dall'errore di orientamento.
 def path_error(frame: PathFrame) -> np.ndarray:
     return np.array([frame.cross_track, frame.heading_error, 0.0], dtype=float)
 
 
+# Calcola l'errore di posa per il trajectory tracking nel riferimento solidale al robot.
 def trajectory_error(state: np.ndarray, reference: ReducedReference) -> np.ndarray:
     return body_pose_error(state, reference)
 
 
+# Calcola l'errore di postura nelle coordinate polari rho, alpha e beta rispetto alla configurazione obiettivo.
 def posture_error(state: np.ndarray, goal: np.ndarray) -> np.ndarray:
     rho, alpha, beta = posture_coordinates(state, goal)
     return np.array([rho, alpha, beta], dtype=float)
 
 
+# Seleziona e restituisce il vettore di errore appropriato in base al task di controllo richiesto.
 def task_error(
     task: str,
     state: np.ndarray,
@@ -93,6 +101,7 @@ def task_error(
     raise ValueError(f'Unknown task: {task}')
 
 
+# Calcola il comando cinematico di velocita lineare e angolare per il path following usando il metodo selezionato.
 def path_command(
     method: str,
     state: np.ndarray,
@@ -148,6 +157,7 @@ def path_command(
     return Command(v, omega)
 
 
+# Calcola il comando cinematico di velocita lineare e angolare per il trajectory tracking usando il metodo selezionato.
 def trajectory_command(
     method: str,
     state: np.ndarray,
@@ -201,6 +211,7 @@ def trajectory_command(
     return Command(v, omega)
 
 
+# Calcola il comando cinematico che porta l'uniciclo verso una posa obiettivo mediante una legge di controllo in coordinate polari.
 def posture_command(
     state: np.ndarray,
     goal: np.ndarray,
@@ -226,6 +237,7 @@ def posture_command(
     return Command(v, omega)
 
 
+# Instrada il calcolo del comando cinematico verso il controllore appropriato in base al task corrente.
 def outer_command(
     task: str,
     method: str,
@@ -253,6 +265,7 @@ def outer_command(
     raise ValueError(f'Unknown task: {task}')
 
 
+# Calcola la funzione di Lyapunov associata al task corrente, usata nella costruzione del controllo backstepping.
 def task_lyapunov(
     task: str,
     state: np.ndarray,
@@ -279,6 +292,7 @@ def task_lyapunov(
     raise ValueError(f'Unknown task: {task}')
 
 
+# Calcola numericamente il gradiente della funzione di Lyapunov rispetto alle coordinate di posa del robot.
 def lyapunov_gradient_pose(
     task: str,
     state: np.ndarray,
@@ -308,6 +322,7 @@ def lyapunov_gradient_pose(
     return gradient
 
 
+# Calcola le accelerazioni desiderate dell'inner loop backstepping combinando tracking di velocita e termine di accoppiamento Lyapunov.
 def backstepping_acceleration(
     task: str,
     state: np.ndarray,
@@ -336,6 +351,7 @@ def backstepping_acceleration(
     )
 
 
+# Calcola il termine di accoppiamento del backstepping proiettando il gradiente di Lyapunov sulla mappa cinematica degli ingressi.
 def backstepping_cross_term(
     task: str,
     state: np.ndarray,
@@ -356,6 +372,7 @@ def backstepping_cross_term(
     return input_map.T @ gradient
 
 
+# Calcola forza longitudinale e coppia di imbardata con il controllore dinamico selezionato e applica le saturazioni finali.
 def dynamic_torque(
     controller: str,
     task: str,

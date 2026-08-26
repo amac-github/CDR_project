@@ -55,6 +55,9 @@ CONTROLLER_COLORS = {
     "FL": "C4",
 }
 
+# Raccoglie in una struttura tipizzata le grandezze `key, kind, scenario_name, panel_title_it, primary_tolerance…`
+# usate nella campagna di simulazione, metriche e grafici Caracciolo, mantenendo coerenti dati e diagnostiche tra le
+# diverse funzioni.
 @dataclass(frozen=True)
 class CampaignTask:
     key: str
@@ -69,6 +72,8 @@ class CampaignTask:
     terminal_dwell_s: float = 2.0
 
 
+# Raccoglie in una struttura tipizzata le grandezze `key` usate nella campagna di simulazione, metriche e grafici
+# Caracciolo, mantenendo coerenti dati e diagnostiche tra le diverse funzioni.
 @dataclass(frozen=True)
 class CampaignProfile:
     key: str
@@ -150,6 +155,9 @@ PROFILES = (
 
 CARACCIOLO_MISMATCH = ParameterProfile(mass_scale=1.3, inertia_scale=1.6, terrain_mu=0.15, terrain_f_r=0.03)
 
+# Raccoglie in una struttura tipizzata le grandezze `task, profile, controller, result, primary_error…` usate nella
+# campagna di simulazione, metriche e grafici Caracciolo, mantenendo coerenti dati e diagnostiche tra le diverse
+# funzioni.
 @dataclass
 class RunRecord:
     task: CampaignTask
@@ -162,24 +170,36 @@ class RunRecord:
     reference_xy: np.ndarray
     evaluation_mask: np.ndarray
 
+# Imposta lo stile Matplotlib comune della campagna per rendere coerenti font, griglie e dimensioni tra tutte le
+# figure.
 def _set_style() -> None:
     plt.rcParams.update({'font.size': 12, 'axes.titlesize': 15, 'axes.labelsize': 13, 'legend.fontsize': 10, 'xtick.labelsize': 11, 'ytick.labelsize': 11, 'lines.linewidth': 2.1, 'figure.titlesize': 18, 'figure.facecolor': 'white', 'axes.facecolor': 'white'})
 
+# Converte l'identificatore del controllore nell'informazione richiesta dal grafico o dalla campagna, mantenendo una
+# rappresentazione coerente tra tutti i confronti.
 def _controller_label(name: str) -> str:
     return CONTROLLER_LABELS.get(name, name)
 
+# Converte l'identificatore del controllore nell'informazione richiesta dal grafico o dalla campagna, mantenendo una
+# rappresentazione coerente tra tutti i confronti.
 def _controller_long_label(name: str) -> str:
     return CONTROLLER_LONG_LABELS.get(name, name)
 
+# Converte l'identificatore del controllore nell'informazione richiesta dal grafico o dalla campagna, mantenendo una
+# rappresentazione coerente tra tutti i confronti.
 def _controller_color(name: str) -> str:
     return CONTROLLER_COLORS.get(_controller_label(name), 'C7')
 
+# Risolva i dati dello scenario richiesti dalla campagna e restituisce la configurazione o il percorso necessario ad
+# avviare la simulazione.
 def _scenario_path(task: CampaignTask) -> Path:
     path = scenario_config_dir() / task.scenario_name
     if not path.exists():
         raise FileNotFoundError(path)
     return path
 
+# Calcola o trasforma una grandezza legata alla posa per la campagna di simulazione, metriche e grafici Caracciolo,
+# usando le convenzioni di posizione e heading adottate dal progetto.
 def _pose_reference(result: Any) -> np.ndarray:
     tracking = result.signals.get('tracking_reference_pose')
     if tracking is not None:
@@ -188,10 +208,14 @@ def _pose_reference(result: Any) -> np.ndarray:
             return arr
     return np.asarray(result.reference['pose'], dtype=float)
 
+# Calcola l'errore angolare con segno e lo normalizza nell'intervallo principale per evitare salti di 2π nei
+# grafici.
 def _signed_heading_error(actual: np.ndarray, reference: np.ndarray) -> np.ndarray:
     n = min(len(actual), len(reference))
     return np.asarray([normalize_angle(float(actual[idx] - reference[idx])) for idx in range(n)], dtype=float)
 
+# Estrae dai risultati di simulazione la serie numerica richiesta, gestendo assenze e formati in modo uniforme prima
+# della visualizzazione o del confronto.
 def _extract_series(task: CampaignTask, result: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     pose = np.asarray(result.signals['state_pose'], dtype=float)
     pose_ref = _pose_reference(result)
@@ -215,6 +239,8 @@ def _extract_series(task: CampaignTask, result: Any) -> tuple[np.ndarray, np.nda
         reference_xy = pose_ref[:, 0:2]
     return primary, heading, controlled_xy, reference_xy
 
+# Determina l'intervallo temporale su cui calcolare le metriche, escludendo quando previsto transitori o fasi non
+# significative del task.
 def _evaluation_window(task: CampaignTask, time: np.ndarray) -> tuple[np.ndarray, float, float]:
     t = np.asarray(time, dtype=float).reshape(-1)
     if t.size == 0:
@@ -233,12 +259,16 @@ def _evaluation_window(task: CampaignTask, time: np.ndarray) -> tuple[np.ndarray
         mask[-1] = True
     return (mask, start, end)
 
+# Esegue il sottoinsieme di simulazioni richiesto dalla campagna di simulazione, metriche e grafici Caracciolo,
+# costruendo i componenti necessari e restituendo risultati pronti per metriche e grafici.
 def _run_caracciolo(task: CampaignTask, profile: CampaignProfile, controller: str, *, dt: float, duration: float | None, gains_file: str) -> Any:
     nominal = load_config()
     parameter_profile = ParameterProfile() if profile.key == 'nominal' else CARACCIOLO_MISMATCH
     kwargs = model_kwargs_from_parameter_profile(parameter_profile, nominal)
     return run_closed_loop(controller_name=controller, scenario_file=str(_scenario_path(task)), duration=duration, dt=dt, gains_file=gains_file, model_kwargs=kwargs)
 
+# Disegna reference arrows sull'asse Matplotlib corrente usando i dati geometrici già calcolati, senza modificare i
+# risultati di simulazione.
 def _draw_reference_arrows(ax: plt.Axes, reference: np.ndarray) -> None:
     ref = np.asarray(reference, dtype=float)
     if ref.ndim != 2 or ref.shape[0] < 8:
@@ -251,6 +281,8 @@ def _draw_reference_arrows(ax: plt.Axes, reference: np.ndarray) -> None:
         unit = delta[valid] / norm[valid, None]
         ax.quiver(ref[indices[valid], 0], ref[indices[valid], 1], unit[:, 0], unit[:, 1], angles='xy', scale_units='xy', scale=5.0, width=0.004, color='black', alpha=0.65)
 
+# Calcola limiti degli assi coerenti con gli errori presenti nei record, evitando scale fuorvianti tra pannelli
+# confrontati.
 def _error_limits(records: list[RunRecord], task: CampaignTask) -> tuple[tuple[float, float], tuple[float, float]]:
     p_values = np.concatenate([np.asarray(r.primary_error, dtype=float).reshape(-1) for r in records])
     h_values = np.concatenate([np.asarray(r.heading_error, dtype=float).reshape(-1) for r in records])
@@ -265,6 +297,8 @@ def _error_limits(records: list[RunRecord], task: CampaignTask) -> tuple[tuple[f
     h_lim = max(1.15 * h_q, 1.4 * task.heading_tolerance)
     return (primary_limits, (-h_lim, h_lim))
 
+# Converte l'identificatore del controllore nell'informazione richiesta dal grafico o dalla campagna, mantenendo una
+# rappresentazione coerente tra tutti i confronti.
 def _controller_records(records: Sequence[RunRecord], controller: str, task: CampaignTask) -> dict[str, RunRecord]:
     return {
         record.profile.key: record
@@ -272,6 +306,8 @@ def _controller_records(records: Sequence[RunRecord], controller: str, task: Cam
         if record.controller == controller and record.task.key == task.key
     }
 
+# Calcola o trasforma una grandezza legata alla posa per la campagna di simulazione, metriche e grafici Caracciolo,
+# usando le convenzioni di posizione e heading adottate dal progetto.
 def _pose_series(record: RunRecord) -> tuple[np.ndarray, np.ndarray]:
     """Return aligned actual/reference pose series ``[x, y, yaw]``."""
     pose = np.asarray(record.result.signals['state_pose'], dtype=float)
@@ -279,6 +315,8 @@ def _pose_series(record: RunRecord) -> tuple[np.ndarray, np.ndarray]:
     n = min(len(pose), len(reference), len(record.result.time))
     return (pose[:n], reference[:n])
 
+# Calcola o trasforma una grandezza legata alla posa per la campagna di simulazione, metriche e grafici Caracciolo,
+# usando le convenzioni di posizione e heading adottate dal progetto.
 def _pose_triangle_vertices(pose: np.ndarray, *, length: float, width: float) -> np.ndarray:
     """Return a small oriented triangular footprint centred at ``pose``."""
     x, y, yaw = (float(value) for value in pose[:3])
@@ -286,6 +324,8 @@ def _pose_triangle_vertices(pose: np.ndarray, *, length: float, width: float) ->
     rotation = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]], dtype=float)
     return body @ rotation.T + np.array([x, y], dtype=float)
 
+# Disegna pose glyph sull'asse Matplotlib corrente usando i dati geometrici già calcolati, senza modificare i
+# risultati di simulazione.
 def _draw_pose_glyph(ax: plt.Axes, pose: np.ndarray, *, length: float, color: str, label: str, facecolor: str | None=None, linestyle: str='-', linewidth: float=2.0, zorder: int=6) -> None:
     """Draw a triangular robot footprint and its heading direction."""
     vertices = _pose_triangle_vertices(pose, length=length, width=0.72 * length)
@@ -294,6 +334,8 @@ def _draw_pose_glyph(ax: plt.Axes, pose: np.ndarray, *, length: float, color: st
     x, y, yaw = (float(value) for value in pose[:3])
     ax.plot([x, x + 0.78 * length * math.cos(yaw)], [y, y + 0.78 * length * math.sin(yaw)], color=color, linewidth=max(1.2, 0.75 * linewidth), linestyle=linestyle, zorder=zorder + 1)
 
+# Genera il grafico relativo a posture pose panel, selezionando dai risultati le serie necessarie e mantenendo
+# stile, assi e confronti coerenti con la campagna.
 def _plot_posture_pose_panel(ax: plt.Axes, record: RunRecord, *, accent: str, profile_label: str) -> None:
     """Show the regulation result using three unambiguous oriented poses.
 
@@ -331,6 +373,8 @@ def _plot_posture_pose_panel(ax: plt.Axes, record: RunRecord, *, accent: str, pr
     ax.tick_params(labelsize=9)
     ax.grid(True, alpha=0.2)
 
+# Calcola l'ascissa curvilinea lungo il path a partire dalla traiettoria proiettata, usata per rappresentare
+# l'errore rispetto alla distanza percorsa.
 def _path_spatial_abscissa(record: RunRecord) -> np.ndarray:
     """Return cumulative path arc length from the closest-point projection."""
     projected = record.result.diagnostics["path_projected_point"]
@@ -345,6 +389,8 @@ def _path_spatial_abscissa(record: RunRecord) -> np.ndarray:
     increments = np.where(np.isfinite(increments), increments, 0.0)
     return np.concatenate(([0.0], np.cumsum(increments)))
 
+# Genera il grafico relativo a controller geometry story, selezionando dai risultati le serie necessarie e
+# mantenendo stile, assi e confronti coerenti con la campagna.
 def _plot_controller_geometry_story(
     records: Sequence[RunRecord], controller: str, profile: CampaignProfile, output_path: Path
 ) -> None:
@@ -404,6 +450,8 @@ def _plot_controller_geometry_story(
     fig.savefig(output_path, dpi=200, bbox_inches='tight')
     plt.close(fig)
 
+# Genera il grafico relativo a controller error story, selezionando dai risultati le serie necessarie e mantenendo
+# stile, assi e confronti coerenti con la campagna.
 def _plot_controller_error_story(
     records: Sequence[RunRecord], controller: str, profile: CampaignProfile, output_path: Path
 ) -> None:
@@ -476,6 +524,8 @@ def _plot_controller_error_story(
     plt.close(fig)
 
 
+# Converte il risultato grezzo della simulazione in un record di campagna che associa task, profilo, controllore,
+# metriche e serie da visualizzare.
 def _make_record(task: CampaignTask, profile: CampaignProfile, controller: str, result: Any) -> RunRecord:
     primary, heading, controlled_xy, reference_xy = _extract_series(task, result)
     mask, _, _ = _evaluation_window(task, np.asarray(result.time, dtype=float))
@@ -493,6 +543,8 @@ def _make_record(task: CampaignTask, profile: CampaignProfile, controller: str, 
     )
 
 
+# Genera il grafico relativo a polar posture, selezionando dai risultati le serie necessarie e mantenendo stile,
+# assi e confronti coerenti con la campagna.
 def _plot_polar_posture(record: RunRecord, path: Path) -> None:
     time = np.asarray(record.result.time, dtype=float)
     pose = np.asarray(record.result.signals["state_pose"], dtype=float)
@@ -533,6 +585,8 @@ def _plot_polar_posture(record: RunRecord, path: Path) -> None:
     plt.close(fig)
 
 
+# Calcola una media mobile della serie per evidenziare l'andamento lento nelle diagnostiche senza modificare i dati
+# originali.
 def _moving_average(values: np.ndarray, samples: int) -> np.ndarray:
     samples = max(int(samples), 1)
     if samples == 1:
@@ -541,6 +595,8 @@ def _moving_average(values: np.ndarray, samples: int) -> np.ndarray:
     return np.convolve(np.asarray(values, dtype=float), kernel, mode="same")
 
 
+# Estrae dai risultati di simulazione la serie numerica richiesta, gestendo assenze e formati in modo uniforme prima
+# della visualizzazione o del confronto.
 def _diagnostic_series(diagnostics: dict[str, Any], name: str, n: int) -> np.ndarray:
     values = np.asarray(diagnostics[name], dtype=float).reshape(-1)
     if values.size < n:
@@ -548,6 +604,8 @@ def _diagnostic_series(diagnostics: dict[str, Any], name: str, n: int) -> np.nda
     return values[:n]
 
 
+# Genera il grafico relativo a adaptive pe, selezionando dai risultati le serie necessarie e mantenendo stile, assi
+# e confronti coerenti con la campagna.
 def _plot_adaptive_pe(result: Any, out: Path) -> None:
     task = ADAPTIVE_PE_TASK
     profile = next(item for item in PROFILES if item.key == "combined_mismatch")
@@ -647,6 +705,8 @@ def _plot_adaptive_pe(result: Any, out: Path) -> None:
     plt.close(fig)
 
 
+# Orchestra l'intera campagna di simulazione, metriche e grafici Caracciolo: esegue gli esperimenti previsti, valida
+# i risultati e produce le figure o i file finali.
 def generate_caracciolo(output_dir: str | Path, dt: float = 0.005) -> None:
     _set_style()
     out = Path(output_dir)
@@ -665,35 +725,49 @@ def generate_caracciolo(output_dir: str | Path, dt: float = 0.005) -> None:
         "feedback_linearization_caracciolo": "fl",
     }
 
-    records: list[RunRecord] = []
-    total = sum(1 for controller in controllers for task in TASKS for profile in PROFILES if not (controller == "feedback_linearization_caracciolo" and task.kind == "posture"))
+    # Process one controller at a time. The previous implementation retained
+    # all 38 long SimulationResult histories until the end of the campaign;
+    # that produced unnecessary memory pressure at dt=5 ms. Keeping only the
+    # ten runs needed by the current controller is numerically equivalent and
+    # makes the complete campaign reproducible in a reasonable time.
+    total = sum(
+        1
+        for controller in controllers
+        for task in TASKS
+        for profile in PROFILES
+        if not (controller == "feedback_linearization_caracciolo" and task.kind == "posture")
+    )
     counter = 0
     for controller in controllers:
+        records: list[RunRecord] = []
         for task in TASKS:
             if controller == "feedback_linearization_caracciolo" and task.kind == "posture":
                 continue
             for profile in PROFILES:
                 counter += 1
-                print(f"[Caracciolo {counter}/{total}] {controller} - {task.key} - {profile.key}", flush=True)
-                result = _run_caracciolo(task, profile, controller, dt=dt, duration=None, gains_file=gains_file)
+                print(
+                    f"[Caracciolo {counter}/{total}] {controller} - {task.key} - {profile.key}",
+                    flush=True,
+                )
+                result = _run_caracciolo(
+                    task, profile, controller, dt=dt, duration=None, gains_file=gains_file
+                )
                 records.append(_make_record(task, profile, controller, result))
 
-    for controller in controllers:
         label = labels[controller]
         _plot_controller_geometry_story(records, controller, PROFILES[0], out / f"car_{label}_nom_geom.png")
         _plot_controller_error_story(records, controller, PROFILES[0], out / f"car_{label}_nom_err.png")
         _plot_controller_geometry_story(records, controller, PROFILES[1], out / f"car_{label}_mis_geom.png")
         _plot_controller_error_story(records, controller, PROFILES[1], out / f"car_{label}_mis_err.png")
 
-    posture_task = next(item for item in TASKS if item.key == "posture")
-    posture_record = next(
-        item
-        for item in records
-        if item.controller == "computed_torque_caracciolo"
-        and item.task == posture_task
-        and item.profile.key == "nominal"
-    )
-    _plot_polar_posture(posture_record, out / "car_fl_posture_polar.png")
+        if controller == "computed_torque_caracciolo":
+            posture_task = next(item for item in TASKS if item.key == "posture")
+            posture_record = next(
+                item
+                for item in records
+                if item.task == posture_task and item.profile.key == "nominal"
+            )
+            _plot_polar_posture(posture_record, out / "car_fl_posture_polar.png")
 
     adaptive_task = ADAPTIVE_PE_TASK
     adaptive_profile = next(item for item in PROFILES if item.key == "combined_mismatch")
@@ -711,6 +785,8 @@ def generate_caracciolo(output_dir: str | Path, dt: float = 0.005) -> None:
     print("Caracciolo: generate 21 figure usate nella presentazione.")
 
 
+# Punto di ingresso dell'eseguibile: interpreta gli argomenti da riga di comando e avvia la campagna di simulazione,
+# metriche e grafici Caracciolo producendo i file di risultato previsti.
 def main() -> None:
     import argparse
 

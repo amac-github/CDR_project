@@ -29,6 +29,8 @@ from scout_model_caracciolo.reference_manager import CaraccioloReferenceSample
 from scout_model_caracciolo.state import CaraccioloReducedState
 
 
+# Implementa il baseline PD Caracciolo a livello di coppia, usando lo stesso outer loop geometrico degli altri
+# controllori ma senza cancellazione completa della dinamica.
 class JointPDCaraccioloController(CaraccioloGeometricOuterLoopBase):
     """Torque-level joint-PD baseline on the reduced Caracciolo model.
 
@@ -38,6 +40,8 @@ class JointPDCaraccioloController(CaraccioloGeometricOuterLoopBase):
     dynamic extension or the FL virtual inputs.
     """
 
+    # Inizializza `JointPDCaraccioloController` memorizzando i parametri di costruzione (model, gains) e preparando
+    # cache, guadagni o stato interno necessari ai passi successivi.
     def __init__(self, model: CaraccioloReducedTorqueModelBridge, gains: dict[str, Any] | None = None) -> None:
         super().__init__(model, gains)
         d0 = float(model.config.physical.d0)
@@ -53,6 +57,8 @@ class JointPDCaraccioloController(CaraccioloGeometricOuterLoopBase):
         )
         self.max_torque = require_gain(self.gains, "max_torque", controller_name)
 
+    # Trasforma gli errori sulle pseudovelocità in coppie equivalenti mediante guadagni PD e inerzie nominali, senza
+    # invertire esplicitamente tutti i termini dinamici.
     def _torque_level_joint_pd(
         self,
         car_state: CaraccioloReducedState,
@@ -118,6 +124,8 @@ class JointPDCaraccioloController(CaraccioloGeometricOuterLoopBase):
 
 
 
+    # Costruisce il comando cinematico specifico per il path following prima del PD dinamico, riutilizzando
+    # proiezione e diagnostica Frenet.
     def _path_body_command(
         self,
         car_state: CaraccioloReducedState,
@@ -134,6 +142,8 @@ class JointPDCaraccioloController(CaraccioloGeometricOuterLoopBase):
         )
         return body_cmd, body_cmd_dot, pose_error, "path_generic"
 
+    # Esegue outer loop e PD dinamico al passo corrente e restituisce il comando in coppia con riferimenti ruota e
+    # segnali diagnostici.
     def update(
         self,
         state: np.ndarray,

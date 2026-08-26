@@ -35,6 +35,8 @@ from scout_model_trojnacki import ControlOrientedTrojnackiPlant, wrap_angle
 Array = np.ndarray
 
 
+# Raccoglie il riferimento Trojnacki usato dall'outer loop, con posa desiderata, velocità e accelerazioni del corpo
+# e informazioni specifiche del task.
 class ReferenceSample(Protocol):
     q_ref: Array
     q_ref_dot: Array
@@ -46,6 +48,8 @@ class ReferenceSample(Protocol):
     path_error: float
 
 
+# Raccoglie guadagni di posa, ruote, correnti, limiti di tensione e parametri dell'eccitazione persistente usati dai
+# controllori Trojnacki.
 @dataclass(frozen=True)
 class TrojnackiGains:
     """Positive-definite design matrices used in the Lyapunov derivation."""
@@ -93,18 +97,24 @@ GAINS = {
 }
 
 
+# Costruisce la matrice di rotazione planare associata all'heading, usata per passare tra errori espressi nel frame
+# mondo e nel frame corpo.
 def _rotation(psi: float) -> Array:
     c = math.cos(float(psi))
     s = math.sin(float(psi))
     return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
+# Costruisce la matrice antisimmetrica associata allo yaw rate, utile nelle derivate di grandezze espresse in un
+# frame rotante.
 def _omega_matrix(yaw_rate: float) -> Array:
     """Body angular-velocity matrix such that R_dot = R Omega."""
     w = float(yaw_rate)
     return np.array([[0.0, -w, 0.0], [w, 0.0, 0.0], [0.0, 0.0, 0.0]])
 
 
+# Raccoglie il riferimento cinematico prodotto dall'outer loop: velocità del corpo desiderata e sue derivate, già
+# coerenti con l'errore di posa.
 @dataclass(frozen=True)
 class KinematicReference:
     error_world: Array
@@ -115,6 +125,8 @@ class KinematicReference:
     error_dot: Array
 
 
+# Raccoglie le quantità della cascata meccanica Trojnacki, come slip, carico ruota e termini equivalenti usati dagli
+# inner loop.
 @dataclass(frozen=True)
 class MechanicalTerms:
     slip: Array
@@ -125,9 +137,13 @@ class MechanicalTerms:
     nu_dot: Array
 
 
+# Classe base dei controllori Trojnacki: calcola errori di posa, riferimento cinematico e termini meccanici comuni
+# prima della legge specifica di tensione.
 class TrojnackiController:
     name = "base"
 
+    # Inizializza `TrojnackiController` memorizzando i parametri di costruzione (model, gains) e preparando cache,
+    # guadagni o stato interno necessari ai passi successivi.
     def __init__(self, model: ControlOrientedTrojnackiPlant, gains: TrojnackiGains) -> None:
         self.model = model
         self.g = gains
@@ -145,6 +161,8 @@ class TrojnackiController:
         self._identification_pending_voltage: Array | None = None
         self._identification_pending_dt: float | None = None
 
+    # Esprime l'errore di posa nel frame del rover, fornendo le componenti longitudinali, laterali e angolari usate
+    # dall'outer loop.
     @staticmethod
     def pose_error_body(pose: Array, reference: Array) -> Array:
         """Compatibility helper used by plotting code."""
@@ -156,12 +174,16 @@ class TrojnackiController:
             [c * dx + s * dy, -s * dx + c * dy, wrap_angle(reference[2] - pose[2])]
         )
 
+    # Calcola l'errore di posa direttamente nel frame mondo, utile per diagnostica e formulazioni che non richiedono
+    # la rotazione nel body frame.
     @staticmethod
     def pose_error_world(pose: Array, reference: Array) -> Array:
         error = np.asarray(reference, dtype=float).reshape(3) - np.asarray(pose, dtype=float).reshape(3)
         error[2] = wrap_angle(error[2])
         return error
 
+    # Calcola slip, carichi e termini della dinamica ruota-corpo per lo stato corrente, centralizzando le quantità
+    # riutilizzate dai diversi controllori.
     def mechanical_terms(self, state: Array) -> MechanicalTerms:
         """Return exact nominal mechanical derivatives needed by the laws."""
         p = self.model.p
@@ -177,6 +199,8 @@ class TrojnackiController:
         )
         return MechanicalTerms(slip, slip_dot, load, load_dot, omega_dot, nu_dot)
 
+    # Costruisce il riferimento di velocità del corpo a partire da posa e task, combinando feedforward e feedback
+    # sulla posa e calcolandone le derivate.
     def kinematic_reference(self, state: Array, sample: ReferenceSample) -> KinematicReference:
         """CLF reference and its first two exact total derivatives.
 
@@ -207,10 +231,14 @@ class TrojnackiController:
         )
         return KinematicReference(error, gamma, gamma_dot, gamma_ddot, rotation, error_dot)
 
+    # Definisce l'interfaccia comune che ogni controllore Trojnacki deve implementare per trasformare stato e
+    # riferimento nelle quattro tensioni motore.
     def command(self, state: Array, sample: ReferenceSample, dt: float) -> Array:
         raise NotImplementedError
 
 
+# Implementa il computed torque Trojnacki compensando nominalmente dinamica ruota e dinamica elettrica per imporre
+# le accelerazioni desiderate.
 class ComputedTorqueTrojnacki(TrojnackiController):
     """Exact nominal computed torque at motor-voltage level.
 
@@ -227,6 +255,8 @@ class ComputedTorqueTrojnacki(TrojnackiController):
 
     name = "computed_torque"
 
+    # Calcola riferimenti di corpo e ruote, determina la coppia/corrente richiesta e compensa resistenza e contro-
+    # EMF per ottenere le quattro tensioni.
     def command(self, state: Array, sample: ReferenceSample, dt: float) -> Array:
         del dt
         p = self.model.p
@@ -266,6 +296,8 @@ class ComputedTorqueTrojnacki(TrojnackiController):
         return np.clip(voltage, -self.g.voltage_limit, self.g.voltage_limit)
 
 
+# Implementa il backstepping Trojnacki lungo la cascata posa-corpo-ruote-correnti, includendo un riferimento sul
+# modo nullo delle quattro ruote.
 class BacksteppingTrojnacki(TrojnackiController):
     """Lyapunov backstepping through body velocity and motor current.
 
@@ -280,6 +312,8 @@ class BacksteppingTrojnacki(TrojnackiController):
 
     name = "backstepping"
 
+    # Genera il riferimento del modo ridondante delle quattro ruote, includendo l'eventuale eccitazione persistente
+    # senza alterare il moto del corpo desiderato.
     def _null_mode_reference(self) -> tuple[float, float, float]:
         """Return a smooth PE reference for the wheel mode in ker(H).
 
@@ -295,6 +329,8 @@ class BacksteppingTrojnacki(TrojnackiController):
         w1 = float(self.g.pe_null_omega_1)
         w2 = float(self.g.pe_null_omega_2)
 
+        # Genera una transizione polinomiale regolare usata per attivare e disattivare gradualmente l'eccitazione
+        # del modo nullo.
         def smoothstep(x: float) -> tuple[float, float, float]:
             x = float(np.clip(x, 0.0, 1.0))
             h = 10.0 * x**3 - 15.0 * x**4 + 6.0 * x**5
@@ -329,6 +365,8 @@ class BacksteppingTrojnacki(TrojnackiController):
         second = a * (envelope_ddot * base + 2.0 * envelope_dot * base_dot + envelope * base_ddot)
         return value, first, second
 
+    # Costruisce errori e riferimenti intermedi dei livelli corpo, ruote e correnti necessari alla ricorsione
+    # backstepping.
     def _backstepping_coordinates(
         self, state: Array, sample: ReferenceSample
     ) -> tuple[Array, dict[str, Array | float]]:
@@ -434,10 +472,14 @@ class BacksteppingTrojnacki(TrojnackiController):
         }
         return kin.gamma, data
 
+    # Converte la corrente desiderata e la sua dinamica nel comando di tensione compensando resistenza e contro-EMF
+    # del modello nominale.
     def _electrical_compensation(self) -> tuple[float, float]:
         p = self.model.p
         return p.resistance, p.back_emf_gear
 
+    # Esegue l'intera ricorsione backstepping e restituisce le quattro tensioni limitate, insieme alle diagnostiche
+    # degli errori intermedi.
     def command(self, state: Array, sample: ReferenceSample, dt: float) -> Array:
         del dt
         p = self.model.p
@@ -490,6 +532,8 @@ class BacksteppingTrojnacki(TrojnackiController):
         return np.clip(voltage, -self.g.voltage_limit, self.g.voltage_limit)
 
 
+# Estende il backstepping con identificazione online di resistenza e costante di contro-EMF dei motori, usando un
+# regressore elettrico e proiezione delle stime.
 class AdaptiveBacksteppingTrojnacki(BacksteppingTrojnacki):
     """Adaptive backstepping with a Lyapunov parameter-update law.
 
@@ -506,6 +550,8 @@ class AdaptiveBacksteppingTrojnacki(BacksteppingTrojnacki):
 
     name = "adaptive_backstepping"
 
+    # Abilita o disabilita l'aggiornamento dei parametri elettrici, separando le prove di tracking da quelle
+    # dedicate all'identificazione.
     def enable_parameter_identification(self) -> None:
         """Enable the analytically differentiated null-space PE reference."""
         self._identification_enabled = True
@@ -516,6 +562,8 @@ class AdaptiveBacksteppingTrojnacki(BacksteppingTrojnacki):
         self._identification_pending_voltage = None
         self._identification_pending_dt = None
 
+    # Limita le stime adattative agli intervalli fisicamente ammessi per impedire valori di resistenza o contro-EMF
+    # non realistici.
     @staticmethod
     def _project_box(theta: Array, theta_dot: Array, lower: Array, upper: Array) -> Array:
         projected = np.asarray(theta_dot, dtype=float).copy()
@@ -526,9 +574,13 @@ class AdaptiveBacksteppingTrojnacki(BacksteppingTrojnacki):
                 projected[index] = 0.0
         return projected
 
+    # Calcola la tensione usando le stime correnti dei parametri elettrici invece dei valori nominali e prepara i
+    # termini necessari all'adattamento.
     def _electrical_compensation(self) -> tuple[float, float]:
         return float(self.theta_hat[0]), float(self.theta_hat[1])
 
+    # Esegue il backstepping con compensazione elettrica adattativa e memorizza regressori ed errori necessari
+    # all'aggiornamento dopo il passo di plant.
     def command(self, state: Array, sample: ReferenceSample, dt: float) -> Array:
         del dt
         p = self.model.p
@@ -610,6 +662,8 @@ class AdaptiveBacksteppingTrojnacki(BacksteppingTrojnacki):
         }
         return np.clip(voltage, -self.g.voltage_limit, self.g.voltage_limit)
 
+    # Aggiorna le stime di resistenza e contro-EMF usando i dati del passo appena simulato, applicando guadagni
+    # adattativi e proiezione nei limiti.
     def adapt_after_step(self, state: Array, voltage: Array, next_state: Array, dt: float) -> None:
         step = max(float(dt), 1.0e-9)
         theta_dot = self._theta_dot.copy()
@@ -679,6 +733,8 @@ CONTROLLERS = {
 }
 
 
+# Factory che seleziona e costruisce computed torque, backstepping o adaptive backstepping Trojnacki a partire dal
+# nome richiesto.
 def create_controller(name: str, model: ControlOrientedTrojnackiPlant) -> TrojnackiController:
     try:
         return CONTROLLERS[name](model, GAINS[name])

@@ -49,6 +49,8 @@ from scout_model_caracciolo.state import CaraccioloState
 from scout_model_caracciolo.validity import evaluate_validity
 
 
+# Memorizza lo stato del governor del path, usato per rallentare o avanzare il riferimento in modo continuo quando
+# la linearizzazione si avvicina a condizioni critiche.
 @dataclass
 class _PathGovernorState:
     """Runtime state of the path-progress governor."""
@@ -60,6 +62,8 @@ class _PathGovernorState:
     accel: float
 
 
+# Implementa il feedback linearization Caracciolo sul modello esteso: costruisce la catena del look-ahead, verifica
+# la validità dell'inversione e calcola l'ingresso virtuale.
 class FeedbackLinearizationCaraccioloController:
     """Feedback linearization for moving tasks with a polar posture branch.
 
@@ -75,6 +79,8 @@ class FeedbackLinearizationCaraccioloController:
         "path_figure8": 3.0,
     }
 
+    # Inizializza `FeedbackLinearizationCaraccioloController` memorizzando i parametri di costruzione (model, gains)
+    # e preparando cache, guadagni o stato interno necessari ai passi successivi.
     def __init__(self, model: CaraccioloExtendedFLModelBridge, gains: dict[str, Any] | None = None) -> None:
         if gains is None:
             raise ValueError(f"{self.__class__.__name__} requires an explicit Caracciolo gains mapping")
@@ -113,6 +119,8 @@ class FeedbackLinearizationCaraccioloController:
             )
         )
 
+    # Azzera la memoria interna di `FeedbackLinearizationCaraccioloController` prima di un nuovo esperimento,
+    # evitando che cache, progressi o stime del run precedente influenzino il successivo.
     def reset(self) -> None:
         self.reference_manager.reset()
         self._path_state = None
@@ -121,18 +129,25 @@ class FeedbackLinearizationCaraccioloController:
         self._last_path_projection = None
         self._last_path_frenet = None
 
+    # Estrae e valida un dato obbligatorio (path_data, key) usato nella feedback linearization Caracciolo sul
+    # modello dinamicamente esteso, sollevando un errore esplicito quando il valore manca o non ha il formato
+    # atteso.
     @staticmethod
     def _require_path_value(path_data: dict[str, Any], key: str, *, context: str) -> Any:
         if key not in path_data:
             raise KeyError(f"{context} requires path_data['{key}']")
         return path_data[key]
 
+    # Estrae e valida un dato obbligatorio (reference) usato nella feedback linearization Caracciolo sul modello
+    # dinamicamente esteso, sollevando un errore esplicito quando il valore manca o non ha il formato atteso.
     @staticmethod
     def _require_caracciolo_reference(reference: CaraccioloReferenceSample) -> CaraccioloReferenceSample:
         if not isinstance(reference, CaraccioloReferenceSample):
             raise TypeError("FeedbackLinearizationCaraccioloController requires a CaraccioloReferenceSample")
         return reference
 
+    # Riduce la descrizione del task a una chiave stabile per riconoscere cambi di scenario e reimpostare
+    # correttamente lo stato interno del controller.
     def _task_key(self, reference: CaraccioloReferenceSample) -> str:
         if reference.path_data.get("task_kind") == "posture":
             return "posture"
@@ -147,6 +162,8 @@ class FeedbackLinearizationCaraccioloController:
             return f"path:{path_kind}"
         return "trajectory"
 
+    # Azzera governor e memoria del riferimento quando cambia task, evitando che lo stato interno del precedente
+    # scenario alteri il nuovo controllo.
     def _reset_task_state_if_needed(self, task_key: str) -> None:
         if task_key == self._active_task_key:
             return
@@ -156,6 +173,8 @@ class FeedbackLinearizationCaraccioloController:
         self._last_path_frenet = None
         self._active_task_key = task_key
 
+    # Calcola il fattore con cui rallentare il progresso sul path in base alla validità numerica e dinamica della
+    # linearizzazione.
     def _governor_scale(self, state: np.ndarray) -> float:
         """Scale down path progress near FL singular/ill-conditioned regions.
 
@@ -185,6 +204,8 @@ class FeedbackLinearizationCaraccioloController:
             scale_cond = (cond_hard - cond) / max(cond_hard - cond_soft, 1.0e-6)
         return float(max(min_scale, min(scale_eta, scale_cond)))
 
+    # Ricostruisce un riferimento Caracciolo completo a partire dalla catena desiderata del punto di look-ahead,
+    # includendo posa e velocità del corpo coerenti.
     def _make_reference_from_output(
         self,
         *,
@@ -231,6 +252,8 @@ class FeedbackLinearizationCaraccioloController:
         )
 
 
+    # Costruisce il riferimento FL locale per path following proiettando il rover sul percorso e applicando il
+    # governor all'avanzamento.
     def _path_reference(
         self,
         state: np.ndarray,
@@ -266,6 +289,8 @@ class FeedbackLinearizationCaraccioloController:
             path_data,
         )
 
+        # Valuta la geometria del path al parametro richiesto e restituisce posizione e derivate necessarie alla
+        # costruzione del riferimento FL.
         def geometry_fn(s: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
             geometry = evaluate_path_geometry(path_data, s)
             return geometry.point, geometry.d1, geometry.d2, geometry.d3
@@ -325,6 +350,9 @@ class FeedbackLinearizationCaraccioloController:
         )
         return tracking_ref, governor_scale
 
+    # Calcola il risultato di `_polar_posture_result` a partire da car_state, reference nell'ambito della feedback
+    # linearization Caracciolo sul modello dinamicamente esteso, restituendo la quantità intermedia usata dai
+    # passaggi successivi del file.
     def _polar_posture_result(
         self,
         car_state: CaraccioloState,
@@ -338,6 +366,8 @@ class FeedbackLinearizationCaraccioloController:
             np.array([car_state.eta1, -car_state.eta2 / max(d0, 1.0e-9)], dtype=float),
         )
 
+    # Gestisce la postura nel ramo FL senza usare l'inversione singolare a velocità nulla: converte la legge polare
+    # in un comando sicuro del modello esteso.
     def _posture_control_step(
         self,
         state: np.ndarray,
@@ -389,6 +419,8 @@ class FeedbackLinearizationCaraccioloController:
             diagnostics=diagnostics,
         )
 
+    # Seleziona e costruisce la catena di riferimento da seguire in base al task, distinguendo traiettoria
+    # temporale, path governato e postura.
     def _build_tracking_reference(
         self,
         state: np.ndarray,
@@ -404,6 +436,8 @@ class FeedbackLinearizationCaraccioloController:
             return tracking_ref, f"path_{path_kind}", governor_scale
         return reference, "trajectory", 1.0
 
+    # Genera un ingresso virtuale di fallback limitato quando la matrice di disaccoppiamento è mal condizionata o il
+    # punto operativo non è valido per l'inversione esatta.
     def _safe_virtual_input(
         self,
         state: np.ndarray,
@@ -451,6 +485,8 @@ class FeedbackLinearizationCaraccioloController:
         clipped = not np.allclose(clipped_virtual_input, raw_virtual_input)
         return clipped_virtual_input, e, e_dot, e_ddot, clipped
 
+    # Esegue un passo FL completo: costruisce il riferimento, calcola jerk desiderato, verifica la validità, risolve
+    # il feedback dinamico o usa il fallback e produce le diagnostiche.
     def update(
         self,
         state: np.ndarray,

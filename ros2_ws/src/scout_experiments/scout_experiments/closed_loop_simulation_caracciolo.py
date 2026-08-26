@@ -18,6 +18,8 @@ from scout_scenarios.trajectory_generator_caracciolo import TrajectoryGenerator
 FL_CONTROLLER = "feedback_linearization_caracciolo"
 
 
+# Assembla modello bridge, generatore di traiettoria, guadagni, controllore e simulatore Caracciolo, quindi esegue
+# il closed loop e restituisce il risultato completo.
 def run_closed_loop(
     controller_name: str,
     scenario_file: str,

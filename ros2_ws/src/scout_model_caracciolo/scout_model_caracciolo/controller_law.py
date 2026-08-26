@@ -27,6 +27,9 @@ from scout_model_caracciolo.state import CaraccioloState
 
 
 @dataclass(frozen=True)
+# Raccoglie i risultati intermedi della legge di tracking del punto di look-ahead: errore di posizione, velocità e
+# accelerazione dell'output, jerk desiderato e contributi di feedback. Viene usato sia per costruire il comando sia
+# per esporre diagnostiche utili.
 class CaraccioloTrackingResult:
     """Container for the output of one tracking-law evaluation.
 
@@ -47,13 +50,22 @@ class CaraccioloTrackingResult:
     diagnostics: dict[str, np.ndarray | float]
 
 
+# Implementa la legge di tracking dell'output Caracciolo usata dal ramo di feedback linearization. Confronta la catena
+# dinamica del punto di look-ahead con il riferimento e costruisce il jerk desiderato tramite termini proporzionali su
+# posizione, velocità e accelerazione.
 class CaraccioloTrackingControllerLaw:
     """Exact Caracciolo tracking law in output space."""
 
+    # Memorizza i guadagni della legge di tracking sui tre livelli dell'errore dell'output, così il controllore può
+    # combinare in modo coerente errore di posizione, errore di velocità ed errore di accelerazione nella generazione
+    # del jerk.
     def __init__(self, config: CaraccioloConfig | None = None) -> None:
         """Use the provided configuration or load the package default."""
         self.config = load_config() if config is None else config
 
+    # Calcola il jerk desiderato dell'output: parte dal jerk di riferimento e aggiunge i termini di feedback sugli
+    # errori di posizione, velocità e accelerazione del punto di look-ahead. È il comando lineare che verrà poi
+    # trasformato nell'ingresso del modello esteso.
     def tracking_jerk_command(
         self,
         state: CaraccioloState | np.ndarray,
@@ -88,6 +100,9 @@ class CaraccioloTrackingControllerLaw:
         jerk_command = np.asarray(reference.z_dddot, dtype=float) + ka * e_ddot + kv * e_dot + kp * e
         return jerk_command, {"e": e, "e_dot": e_dot, "e_ddot": e_ddot, "z": z, "z_dot": z_dot, "z_ddot": z_ddot}
 
+    # Esegue l'intera legge di tracking per un dato stato e riferimento: calcola gli errori della catena dell'output,
+    # costruisce il jerk desiderato e restituisce un `CaraccioloTrackingResult` con tutti i termini necessari al
+    # feedback linearization e alla diagnostica.
     def compute(
         self,
         state: CaraccioloState | np.ndarray,

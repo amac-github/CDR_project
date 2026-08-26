@@ -17,6 +17,8 @@ except ImportError:  # The source-tree fallback is useful before a colcon build.
     get_package_share_directory = None
 
 
+# Descrive un profilo di parametri dell'esperimento, separando i valori conosciuti dal controllore da quelli
+# applicati al plant per rappresentare nominale o mismatch.
 @dataclass(frozen=True)
 class ParameterProfile:
     """Physical changes applied only to the simulated plant."""
@@ -27,6 +29,8 @@ class ParameterProfile:
     terrain_f_r: float = 0.0
 
 
+# Restituisce la directory installata che contiene i file YAML degli scenari, usata dalla campagna per risolvere i
+# nomi dei task.
 def scenario_config_dir() -> Path:
     """Return the directory containing the five presentation scenarios."""
 
@@ -44,6 +48,8 @@ def scenario_config_dir() -> Path:
     raise FileNotFoundError("Cartella config di scout_scenarios non trovata.")
 
 
+# Converte il profilo nominale/mismatch nei keyword argument passati ai model bridge, mantenendo esplicita la
+# separazione tra configurazione controller e plant.
 def model_kwargs_from_parameter_profile(
     profile: ParameterProfile,
     nominal: CaraccioloConfig,

@@ -23,6 +23,7 @@ setup(
         "console_scripts": [
             "genera_risultati_caracciolo = scout_experiments.caracciolo_presentation:main",
             "genera_risultati_trojnacki = scout_experiments.trojnacki_presentation:main",
+            "final_comparison = scout_experiments.final_comparison:main",
         ]
     },
 )

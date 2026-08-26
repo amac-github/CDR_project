@@ -45,7 +45,7 @@ The workspace also performs **nonlinear structural analysis**—accessibility, c
 - **Electrical mismatch experiments** for the Trojnacki drive model.
 - **Finite-excitation composite adaptation** for parameter convergence in the Caracciolo and Trojnacki adaptive experiments.
 - **Automatically computed structural properties**; ranks and conclusions are not hard-coded in the report.
-- **Reproducible figure generation** with validation checks before results are accepted.
+- **Reproducible figure generation**, including the final cross-plant comparison.
 
 ---
 
@@ -87,12 +87,12 @@ This separation avoids claiming a global exact inversion of the full nonsmooth t
 
 ```text
 .
-├── build.sh
 ├── run_all.sh
 ├── run_uniciclo.sh
 ├── run_caracciolo.sh
 ├── run_trojnacki.sh
 ├── run_structural_analysis.sh
+├── final_comparison.sh
 ├── docs/
 │   └── images/
 └── ros2_ws/
@@ -116,7 +116,7 @@ This separation avoids claiming a global exact inversion of the full nonsmooth t
 | `scout_controllers` | Caracciolo and Trojnacki control laws |
 | `scout_scenarios` | Posture, trajectory and path references |
 | `scout_structural_analysis` | ROS 2 nodes for accessibility, controllability and observability analyses |
-| `scout_experiments` | Simulation campaigns, plots, metrics and consistency checks |
+| `scout_experiments` | Simulation campaigns, plots, metrics and final cross-plant comparison |
 
 ---
 
@@ -128,7 +128,7 @@ The project was developed for:
 - ROS 2 Humble
 - Python 3.10 or newer
 - `colcon`
-- NumPy, SciPy, Matplotlib, PyYAML and pytest
+- NumPy, SciPy, Matplotlib and PyYAML
 
 Install the ROS package dependencies with `rosdep`:
 
@@ -136,12 +136,6 @@ Install the ROS package dependencies with `rosdep`:
 source /opt/ros/humble/setup.bash
 cd ros2_ws
 rosdep install --from-paths src --ignore-src -r -y
-```
-
-For the regression tests, make sure `pytest` is installed:
-
-```bash
-sudo apt install python3-pytest
 ```
 
 ---
@@ -153,8 +147,10 @@ From the repository root:
 ```bash
 source /opt/ros/humble/setup.bash
 
-./build.sh
-source ros2_ws/install/setup.bash
+cd ros2_ws
+colcon build --symlink-install
+source install/setup.bash
+cd ..
 
 ./run_all.sh
 ```
@@ -168,6 +164,7 @@ The scripts intentionally do **not** source ROS automatically. This keeps the ac
 ./run_caracciolo.sh
 ./run_trojnacki.sh
 ./run_structural_analysis.sh
+./final_comparison.sh
 ```
 
 An optional output directory can be passed to the three figure-generation scripts:
@@ -184,12 +181,15 @@ An optional output directory can be passed to the three figure-generation script
 
 ```text
 results/
-├── figs/                       # More than 60 generated plots
+├── figs/
+│   ├── ...                     # Figures from the three model campaigns
+│   ├── final_comparison.png
+│   └── final_comparison_metrics.json
 ├── structural/
 │   ├── uniciclo.json
 │   ├── caracciolo.json
 │   └── trojnacki.json
-└── analisi_strutturale.md      # Aggregated structural-analysis report
+└── analisi_strutturale.md
 ```
 
 The figure campaigns include nominal and mismatched cases, tracking errors, control inputs, adaptive estimates, information-gramian diagnostics and model-limit illustrations.
@@ -264,6 +264,35 @@ The timed figure-eight reference supplies analytical pose, velocity, acceleratio
 
 ---
 
+
+## Final cross-plant comparison
+
+The last experiment compares the **Unicycle computed-torque controller** and the **Caracciolo computed-torque controller** on the same physical Trojnacki plant. The purpose is to evaluate how the model used inside computed torque affects tracking when both controllers act on the same skid-steer vehicle dynamics.
+
+The shared Scout Mini physical values are already stored in the model configuration/source files:
+
+```text
+m   = 20.0 kg
+Iz  = 1.29101944 kg m^2
+L   = 0.452 m
+W   = 0.450 m
+r   = 0.0875 m
+```
+
+Caracciolo reads these values from `caracciolo_params.yaml`, Trojnacki from `trojnacki_parameters.yaml`, while the Unicycle branch stores the same values in `uniciclo/model.py`. Model-specific parameters remain unchanged.
+
+For the comparison, both computed-torque controllers use the same reference, the same Trojnacki physical plant and the same DC-drive model. The experiment includes **trajectory tracking** and **circular path following**.
+
+Run only the final comparison with:
+
+```bash
+./final_comparison.sh
+```
+
+`run_all.sh` executes the three model campaigns, the structural analysis and this final comparison in sequence.
+
+---
+
 ## Structural analysis
 
 Each model has a dedicated ROS 2 analysis node. The nodes write numerical results to JSON; an aggregator then produces the final Markdown report.
@@ -280,9 +309,10 @@ The generated report carefully distinguishes between properties that are proved 
 
 ## Configuration
 
-Physical parameters, controller gains and reference definitions are stored in YAML files:
+Physical parameters, controller gains and reference definitions are stored in the model source/configuration files:
 
 ```text
+ros2_ws/src/uniciclo/uniciclo/model.py
 ros2_ws/src/scout_model_caracciolo/config/caracciolo_params.yaml
 ros2_ws/src/scout_model_trojnacki/config/trojnacki_parameters.yaml
 ros2_ws/src/scout_controllers/config/controller_gains_caracciolo.yaml
@@ -297,7 +327,7 @@ The scenario directory contains the posture, circle, figure-eight, path-followin
 
 This is an **academic simulation and analysis workspace**, not a production robot driver.
 
-- The Caracciolo and Trojnacki branches serve different modeling purposes and do not use identical effective parameterizations. Cross-model comparisons should therefore be interpreted qualitatively.
+- Shared Scout Mini physical parameters are aligned before the final comparison. Model-specific parameters remain distinct; direct quantitative comparisons are made only in the explicitly defined common-plant experiment.
 - Numerical regularizations are used near zero velocities, sign changes and tire-model singularities. They are engineering safeguards and are kept separate from the theoretical controller derivations.
 - Parameter-estimate convergence requires sufficient excitation. Tracking convergence alone does not imply convergence to the true physical parameters.
 - The complete Trojnacki tire-contact plant is used for physics and structural analysis; the smooth control model is used for nominal inversion-based synthesis.
@@ -306,7 +336,7 @@ This is an **academic simulation and analysis workspace**, not a production robo
 
 ## References
 
-1. A. Bicchi, *Controllo dei Robot (Fondamenti di Automatica — Parte IV)*, provisional version, 10 November 2025.
+1. A. Bicchi, *Controllo dei Robot (Fondamenti di Automatica — Parte IV)*, 10 November 2025.
 2. L. Caracciolo, A. De Luca and S. Iannitti, “Trajectory Tracking Control of a Four-Wheel Differentially Driven Mobile Robot,” *Proceedings of the 1999 IEEE International Conference on Robotics and Automation*, 1999.
 3. M. Trojnacki, “Tracking Control of a Four-Wheeled Skid-Steered Robot with Slip Compensation and Application of the Drive Unit Model,” *Electronics*, vol. 14, no. 3, art. 444, 2025. DOI: `10.3390/electronics14030444`.
 

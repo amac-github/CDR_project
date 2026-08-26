@@ -20,16 +20,23 @@ from scout_model_caracciolo.config import CaraccioloConfig, load_config
 from scout_model_caracciolo.state import CaraccioloState
 
 
+# Converte l'array di stato ricevuto nelle variabili scalari usate nelle formule del disaccoppiamento, verificando
+# implicitamente l'ordinamento dello stato esteso prima di calcolare matrice e termini non lineari.
 def _state(state: CaraccioloState | np.ndarray) -> CaraccioloState:
     """Normalize an input into the full Caracciolo state."""
     return state if isinstance(state, CaraccioloState) else CaraccioloState.from_vector(state)
 
 
+# Estrae dalla configurazione Caracciolo i parametri fisici e modellistici necessari alle formule del feedback
+# dinamico, in modo da evitare accessi ripetuti e mantenere leggibili le espressioni successive.
 def _config(config: CaraccioloConfig | None) -> CaraccioloConfig:
     """Return an explicit configuration, loading the default if needed."""
     return load_config() if config is None else config
 
 
+# Costruisce la matrice 2x2 che moltiplica l'ingresso del modello esteso nella derivata di ordine più alto dell'output
+# di look-ahead. La sua invertibilità determina se il feedback linearization può imporre direttamente il jerk
+# desiderato.
 def decoupling_matrix(state: CaraccioloState | np.ndarray, config: CaraccioloConfig | None = None) -> np.ndarray:
     """Return the Caracciolo decoupling matrix `alpha(x)`.
 
@@ -54,6 +61,8 @@ def decoupling_matrix(state: CaraccioloState | np.ndarray, config: CaraccioloCon
     )
 
 
+# Calcola il vettore dei termini non lineari indipendenti dall'ingresso nella stessa dinamica dell'output. Nel
+# feedback linearization questo contributo viene compensato prima di risolvere per l'ingresso dinamico.
 def beta_vector(state: CaraccioloState | np.ndarray, config: CaraccioloConfig | None = None) -> np.ndarray:
     """Return the drift/nonlinear term `beta(x)` of the jerk map.
 
@@ -82,6 +91,8 @@ def beta_vector(state: CaraccioloState | np.ndarray, config: CaraccioloConfig | 
     )
 
 
+# Calcola il determinante della matrice di disaccoppiamento per valutare rapidamente la distanza dalla singolarità. Il
+# valore viene usato nelle verifiche di validità della linearizzazione, soprattutto quando eta1 tende a zero.
 def decoupling_determinant(state: CaraccioloState | np.ndarray, config: CaraccioloConfig | None = None) -> float:
     """Return `det(alpha(x))`.
 
@@ -96,6 +107,8 @@ def decoupling_determinant(state: CaraccioloState | np.ndarray, config: Caraccio
     return float(-state.eta1 / cfg.physical.d0)
 
 
+# Risolve la legge di feedback dinamico A(x)u = v - beta(x): sottrae al jerk virtuale desiderato il vettore beta e
+# inverte la matrice di disaccoppiamento per ottenere i due ingressi da applicare al modello esteso.
 def solve_dynamic_feedback(
     state: CaraccioloState | np.ndarray,
     jerk_reference: np.ndarray,

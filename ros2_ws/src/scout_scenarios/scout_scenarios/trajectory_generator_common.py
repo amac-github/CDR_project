@@ -17,6 +17,8 @@ from scout_controllers.control_types import ReferenceSample
 from scout_scenarios.initial_conditions import initial_condition_path_data
 
 
+# Raccoglie nome, tipo, durata, parametri e condizione iniziale di uno scenario letto da YAML, fornendo una
+# configurazione tipizzata al generatore.
 @dataclass
 class ScenarioConfig:
     """Minimal typed view of one scenario YAML entry."""
@@ -27,9 +29,13 @@ class ScenarioConfig:
     params: dict[str, Any]
 
 
+# Genera campioni di riferimento per postura, traiettorie temporizzate e path, gestendo rampe, fasi di postura e
+# cache necessarie alla continuità.
 class TrajectoryGenerator:
     """Generate posture, trajectory and path references for the presentation."""
 
+    # Inizializza `TrajectoryGenerator` memorizzando i parametri di costruzione (model, config) e preparando cache,
+    # guadagni o stato interno necessari ai passi successivi.
     def __init__(
         self,
         model: Any | None = None,
@@ -54,6 +60,8 @@ class TrajectoryGenerator:
         self._posture_phase_start_time = 0.0
         self._posture_phase_start_pose = np.zeros(3, dtype=float)
 
+    # Legge e valida uno scenario YAML e costruisce il `TrajectoryGenerator` con parametri e condizione iniziale
+    # associati.
     @classmethod
     def from_yaml(cls, path: str | Path, model: Any | None = None) -> "TrajectoryGenerator":
         """Load one scenario YAML and return a configured generator."""
@@ -77,17 +85,21 @@ class TrajectoryGenerator:
             ),
         )
 
+    # Estrae un parametro obbligatorio dello scenario e segnala immediatamente configurazioni incomplete.
     @staticmethod
     def _require_param(params: dict[str, Any], key: str, scenario_type: str) -> Any:
         if key not in params:
             raise KeyError(f"Scenario '{scenario_type}' is missing required parameter '{key}'")
         return params[key]
 
+    # Estrae un parametro numerico obbligatorio e lo converte in float dopo averne verificato la validità.
     @classmethod
     def _require_float_param(cls, params: dict[str, Any], key: str, scenario_type: str) -> float:
         return float(cls._require_param(params, key, scenario_type))
 
 
+    # Costruisce una condizione iniziale senza offset, usata quando lo scenario deve partire esattamente dal
+    # riferimento nominale.
     @staticmethod
     def _zero_initial_offsets() -> dict[str, float]:
         """Return a canonical zero-offset payload for path metadata."""
@@ -100,6 +112,8 @@ class TrajectoryGenerator:
             "initial_offset_xi": 0.0,
         }
 
+    # Calcola una legge temporale regolare con derivate continue per avviare una traiettoria senza salti di velocità
+    # o accelerazione.
     @staticmethod
     def _smooth_time_law(t: float, duration: float) -> tuple[float, float, float, float]:
         """Fifth-order time law used to start parametric paths smoothly."""
@@ -116,6 +130,8 @@ class TrajectoryGenerator:
         tau_dddot = (180.0 * xi**2 - 192.0 * xi + 36.0) / (duration**2)
         return float(tau), float(tau_dot), float(tau_ddot), float(tau_dddot)
 
+    # Calcola avanzamento quintico e relative derivate, usato per interpolare traslazioni o rotazioni di postura con
+    # partenza e arrivo regolari.
     @staticmethod
     def _quintic_progress(t: float, duration: float) -> tuple[float, float, float, float]:
         """Unit quintic progress profile with continuous velocity/acceleration."""
@@ -132,6 +148,7 @@ class TrajectoryGenerator:
         progress_dddot = (60.0 - 360.0 * xi + 360.0 * xi**2) / (duration**3)
         return float(progress), float(progress_dot), float(progress_ddot), float(progress_dddot)
 
+    # Costruisce il riferimento di postura previsto dallo scenario quando non è richiesta la logica stateful a fasi.
     def _sample_posture_reference(self, t: float) -> tuple[float, float, float, float, float, float, float]:
         """Generate the open-loop posture script used when state feedback is absent."""
         params = self.config.params
@@ -198,6 +215,7 @@ class TrajectoryGenerator:
 
         return x_target, y_target, yaw_target, 0.0, 0.0, 0.0, 0.0
 
+    # Azzera la memoria usata per derivate e riferimenti di movimento prima di iniziare un nuovo scenario.
     def _reset_motion_cache(self) -> None:
         """Reset path-progress memory for parametric-motion scenarios."""
         self._motion_last_t = None
@@ -207,18 +225,23 @@ class TrajectoryGenerator:
         self._motion_prev_current.fill(0.0)
         self._motion_prev_omega_z = 0.0
 
+    # Reimposta fase e memoria della macchina a stati usata dalla regolazione di postura.
     def _reset_posture_cache(self) -> None:
         """Reset the stateful phase machine used by posture scenarios."""
         self._posture_phase = None
         self._posture_phase_start_time = 0.0
         self._posture_phase_start_pose.fill(0.0)
 
+    # Aggiorna la fase della regolazione di postura e memorizza lo stato iniziale della nuova fase per costruire
+    # transizioni continue.
     def _enter_posture_phase(self, phase: str, t: float, pose: np.ndarray) -> None:
         """Advance the posture phase machine and latch its new entry state."""
         self._posture_phase = str(phase)
         self._posture_phase_start_time = float(t)
         self._posture_phase_start_pose = np.asarray(pose, dtype=float).copy()
 
+    # Genera posizione, velocità e accelerazione della fase di traslazione verso il goal usando un profilo temporale
+    # regolare.
     def _translation_profile(
         self,
         t: float,
@@ -238,6 +261,8 @@ class TrajectoryGenerator:
         a_x = scale_ddot * path_length
         return x, y, float(yaw_ref), v_x, 0.0, a_x, 0.0
 
+    # Genera heading, yaw rate e yaw acceleration della fase di rotazione usando un profilo regolare tra
+    # orientamento iniziale e finale.
     def _rotation_profile(
         self,
         t: float,
@@ -255,6 +280,8 @@ class TrajectoryGenerator:
         alpha_z = scale_ddot * delta_yaw
         return float(hold_xy[0]), float(hold_xy[1]), yaw, 0.0, omega_z, 0.0, alpha_z
 
+    # Gestisce la sequenza a fasi della postura in base allo stato reale del rover, passando tra avvicinamento,
+    # rotazione, assestamento e mantenimento del goal.
     def _sample_posture_reference_stateful(
         self,
         t: float,
@@ -386,6 +413,8 @@ class TrajectoryGenerator:
 
         return x_target, y_target, yaw_target, 0.0, 0.0, 0.0, 0.0
 
+    # Calcola posizione e derivate della parametrizzazione circolare necessarie a costruire riferimenti temporali o
+    # geometrici.
     def _circle_geometry(
         self,
         progress: float,
@@ -408,6 +437,7 @@ class TrajectoryGenerator:
         y_sss = -radius * direction * np.cos(theta)
         return float(x), float(y), float(x_s), float(y_s), float(x_ss), float(y_ss), float(x_sss), float(y_sss)
 
+    # Calcola posizione e derivate analitiche della figura a otto usate da trajectory tracking e path following.
     @staticmethod
     def _figure8_geometry(
         progress: float,
@@ -428,14 +458,20 @@ class TrajectoryGenerator:
         y_sss = -4.0 * b * np.cos(2.0 * progress)
         return float(x), float(y), float(x_s), float(y_s), float(x_ss), float(y_ss), float(x_sss), float(y_sss)
 
+    # Calcola il prodotto vettoriale scalare tra vettori planari, usato nelle formule di curvatura delle traiettorie
+    # parametriche.
     @staticmethod
     def _cross2(a: np.ndarray, b: np.ndarray) -> float:
         return float(a[0] * b[1] - a[1] * b[0])
 
+    # Verifica se il model bridge sa costruire direttamente un riferimento sull'output di look-ahead, scegliendo il
+    # percorso di generazione più coerente con il modello.
     def _supports_output_reference(self) -> bool:
         """Tell whether the bridge/model can consume an output-chain reference directly."""
         return callable(getattr(self.model, "make_output_reference", None))
 
+    # Combina geometria del path e legge temporale di avanzamento per ricavare posizione, velocità, accelerazione e
+    # jerk cartesiani.
     def _compose_path_kinematics(
         self,
         geometry: tuple[float, float, float, float, float, float, float, float],
@@ -506,6 +542,8 @@ class TrajectoryGenerator:
             "jerk_x": jerk_x,
         }
 
+    # Converte la cinematica cartesiana calcolata dal generatore nel formato di riferimento richiesto dal model
+    # bridge.
     def _make_motion_reference(
         self,
         *,
@@ -543,6 +581,8 @@ class TrajectoryGenerator:
             path_data=path_data,
         )
 
+    # Valuta cerchio o figura a otto al tempo corrente e costruisce il campione completo di riferimento con derivate
+    # coerenti.
     def _sample_parametric_path_reference(
         self,
         t: float,
@@ -606,6 +646,8 @@ class TrajectoryGenerator:
         )
         return reference, resolved_path_data
 
+    # Dispatcher interno che seleziona posture, circle, figure8 o relativi path e produce il riferimento del corpo
+    # appropriato.
     def _sample_body_reference(
         self,
         t: float,
@@ -839,6 +881,8 @@ class TrajectoryGenerator:
 
         raise ValueError(f"Unsupported scenario type: {scenario_type}")
 
+    # Punto di ingresso usato dal simulatore: genera il campione di riferimento al tempo corrente, tenendo conto
+    # dello stato reale quando il task è state-dependent.
     def sample(
         self,
         t: float,

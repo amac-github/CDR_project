@@ -16,6 +16,9 @@ Array = np.ndarray
 VectorField = Callable[[Array], Array]
 
 
+# Calcola il Jacobiano numerico di una funzione vettoriale mediante differenze finite centrali, perturbando una
+# coordinata dello stato alla volta. È la base per linearizzazioni, gradienti di output e derivate dei campi
+# vettoriali usate nelle analisi strutturali.
 def finite_jacobian(function: VectorField, point: Array, step: float = 1.0e-5) -> Array:
     """Centered finite-difference Jacobian of a vector-valued function."""
     x = np.asarray(point, dtype=float).reshape(-1)
@@ -32,6 +35,9 @@ def finite_jacobian(function: VectorField, point: Array, step: float = 1.0e-5) -
     return jacobian
 
 
+# Scala le colonne della matrice prima del calcolo del rango per ridurre problemi di condizionamento quando le
+# variabili hanno ordini di grandezza molto diversi. Restituisce quindi una matrice numericamente più adatta
+# all'analisi tramite valori singolari.
 def _scaled_matrix(matrix: Array, row_scale: Array | None, column_tolerance: float) -> Array:
     result = np.asarray(matrix, dtype=float)
     if result.ndim != 2:
@@ -48,6 +54,9 @@ def _scaled_matrix(matrix: Array, row_scale: Array | None, column_tolerance: flo
     return result
 
 
+# Calcola il rango numerico insieme ai valori singolari della matrice scalata. Il rango viene determinato confrontando
+# i valori singolari con una soglia, mentre lo spettro restituito permette anche di valutare quanto il risultato sia
+# vicino a una perdita di rango.
 def rank_and_singular_values(
     matrix: Array,
     *,
@@ -71,10 +80,14 @@ def rank_and_singular_values(
     return int(np.count_nonzero(singular_values > threshold)), singular_values
 
 
+# Restituisce solo il rango numerico della matrice riutilizzando la stessa procedura basata su scaling e valori
+# singolari, quando non servono anche i dettagli dello spettro.
 def numerical_rank(matrix: Array, **kwargs) -> int:
     return rank_and_singular_values(matrix, **kwargs)[0]
 
 
+# Valuta come cresce il rango concatenando progressivamente blocchi di colonne. Serve a mostrare a quale ordine di Lie
+# o di raggiungibilità compaiono nuove direzioni indipendenti nello spazio di stato.
 def rank_progression(
     blocks: Sequence[Array],
     *,
@@ -99,6 +112,8 @@ def rank_progression(
     return progression
 
 
+# Costruisce i blocchi B, AB, A^2B, ... della matrice di raggiungibilità di un sistema linearizzato. Restituire i
+# blocchi separatamente permette sia il rango finale sia l'analisi della progressione ordine per ordine.
 def reachability_blocks(A: Array, B: Array, depth: int) -> list[Array]:
     """Return ``[B, AB, ..., A^depth B]`` as separate blocks."""
     blocks: list[Array] = []
@@ -109,6 +124,8 @@ def reachability_blocks(A: Array, B: Array, depth: int) -> list[Array]:
     return blocks
 
 
+# Calcola la derivata direzionale di una mappa lungo un campo vettoriale, moltiplicando il Jacobiano numerico della
+# funzione per la direzione assegnata. È usata per costruire derivate di Lie e parentesi di Lie.
 def directional_derivative(
     field: VectorField,
     point: Array,
@@ -129,8 +146,13 @@ def directional_derivative(
     ) / (2.0 * h)
 
 
+# Restituisce una funzione che rappresenta la parentesi di Lie tra due campi vettoriali. Per ogni stato calcola i
+# Jacobiani dei due campi e combina i termini secondo la convenzione adottata nel package, generando una nuova
+# direzione per l'analisi di accessibilità.
 def lie_bracket(first: VectorField, second: VectorField, *, step: float = 2.0e-4) -> VectorField:
     """Return the vector field ``[first,second]=Dsecond*first-Dfirst*second``."""
+    # Valuta concretamente, in un dato stato, la parentesi di Lie costruita da `lie_bracket`, calcolando i due
+    # Jacobiani numerici e combinandoli con i valori correnti dei campi vettoriali.
     def bracket(point: Array) -> Array:
         x = np.asarray(point, dtype=float)
         first_value = np.asarray(first(x), dtype=float)

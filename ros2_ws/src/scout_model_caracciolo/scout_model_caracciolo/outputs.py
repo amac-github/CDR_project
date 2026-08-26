@@ -20,11 +20,15 @@ from scout_model_caracciolo.config import CaraccioloConfig, load_config
 from scout_model_caracciolo.state import CaraccioloReducedState, CaraccioloState
 
 
+# Calcola `_state` come parte della catena di output del modello Caracciolo, fornendo una delle grandezze necessarie
+# al tracking o alla linearizzazione input-output.
 def _state(state: CaraccioloState | np.ndarray) -> CaraccioloState:
     """Normalize an input into the full extended Caracciolo state."""
     return state if isinstance(state, CaraccioloState) else CaraccioloState.from_vector(state)
 
 
+# Calcola `_kinematic_state` come parte della catena di output del modello Caracciolo, fornendo una delle grandezze
+# necessarie al tracking o alla linearizzazione input-output.
 def _kinematic_state(state: CaraccioloReducedState | CaraccioloState | np.ndarray) -> CaraccioloReducedState:
     """Normalize an input into the reduced kinematic state view.
 
@@ -43,6 +47,8 @@ def _kinematic_state(state: CaraccioloReducedState | CaraccioloState | np.ndarra
     raise ValueError("Caracciolo kinematic outputs expect a 5- or 6-element state vector")
 
 
+# Calcola `_d0` come parte della catena di output del modello Caracciolo, fornendo una delle grandezze necessarie al
+# tracking o alla linearizzazione input-output.
 def _d0(config: CaraccioloConfig | None) -> float:
     """Return the configured look-ahead distance `d0`.
 
@@ -53,6 +59,8 @@ def _d0(config: CaraccioloConfig | None) -> float:
     return config.physical.d0
 
 
+# Calcola la posizione cartesiana del punto di look-ahead D posto a distanza d0 davanti al centro del rover. Questo
+# punto è l'output controllato usato nelle leggi di tracking e nel feedback linearization.
 def lookahead_output(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     config: CaraccioloConfig | None = None,
@@ -73,6 +81,8 @@ def lookahead_output(
     )
 
 
+# Calcola la derivata temporale del punto di look-ahead a partire da posa e pseudovelocità del modello. Restituisce
+# quindi la velocità dell'output z necessaria per confrontare stato e riferimento lungo la catena di tracking.
 def lookahead_velocity(state: CaraccioloReducedState | CaraccioloState | np.ndarray) -> np.ndarray:
     """Return the first derivative of the look-ahead output.
 
@@ -93,6 +103,9 @@ def lookahead_velocity(state: CaraccioloReducedState | CaraccioloState | np.ndar
     )
 
 
+# Calcola la seconda derivata dell'output di look-ahead, includendo i contributi dovuti alla dinamica delle
+# pseudovelocità e alla rotazione del corpo. Questa grandezza entra direttamente nella legge di tracking di ordine
+# superiore del ramo FL.
 def lookahead_acceleration(state: CaraccioloState | np.ndarray, config: CaraccioloConfig | None = None) -> np.ndarray:
     """Return the second derivative of the look-ahead output.
 

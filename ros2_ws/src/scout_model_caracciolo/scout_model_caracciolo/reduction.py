@@ -28,6 +28,8 @@ from scout_model_caracciolo.state import CaraccioloReducedState, CaraccioloState
 
 
 @dataclass(frozen=True)
+# Rappresenta i due contributi equivalenti del terreno che agiscono sulle coordinate ridotte, separando il disturbo
+# associato al moto longitudinale da quello associato alla dinamica di imbardata.
 class TerrainDisturbance:
     """Reduced disturbance expressed in the constrained body model.
 
@@ -42,6 +44,8 @@ class TerrainDisturbance:
     F_y: float = 0.0
     M_r: float = 0.0
 
+    # Converte i due contributi del disturbo terreno in un vettore NumPy ordinato come le pseudovelocità ridotte, così
+    # può essere sommato direttamente ai termini della dinamica.
     def as_vector(self, theta: float) -> np.ndarray:
         """Rotate the reduced disturbance into world-frame generalized-force form."""
         return np.array(
@@ -54,11 +58,15 @@ class TerrainDisturbance:
         )
 
 
+# Estrae e restituisce la configurazione fisica Caracciolo nel formato usato dalle formule di riduzione, semplificando
+# l'accesso a massa, inerzia, raggio ruota e geometria.
 def _config(config: CaraccioloConfig | None) -> CaraccioloConfig:
     """Return an explicit configuration, loading defaults if needed."""
     return load_config() if config is None else config
 
 
+# Estrae dallo stato completo le sole variabili necessarie alla dinamica ridotta, in particolare orientamento e
+# pseudovelocità, e verifica che il vettore abbia la struttura attesa.
 def _reduced_state(state: CaraccioloReducedState | CaraccioloState | np.ndarray) -> CaraccioloReducedState:
     """Normalize any accepted state representation into the reduced 5-state view."""
     if isinstance(state, CaraccioloReducedState):
@@ -73,12 +81,16 @@ def _reduced_state(state: CaraccioloReducedState | CaraccioloState | np.ndarray)
     raise ValueError("state must be either a reduced 5-vector or an extended 6-vector")
 
 
+# Costruisce la matrice d'inerzia del modello completo nelle coordinate generalizzate prima dell'imposizione dei
+# vincoli non olonomi. È il punto di partenza per ottenere la matrice d'inerzia ridotta.
 def mass_matrix(config: CaraccioloConfig | None = None) -> np.ndarray:
     """Return the full planar generalized mass matrix `M(q)`."""
     cfg = _config(config)
     return np.diag([cfg.physical.mass, cfg.physical.mass, cfg.physical.inertia_z]).astype(float)
 
 
+# Costruisce la matrice che distribuisce gli ingressi di coppia nel modello completo, prima della proiezione nello
+# spazio ammissibile delle pseudovelocità.
 def input_matrix(theta: float, config: CaraccioloConfig | None = None) -> np.ndarray:
     """Return the wheel-torque input matrix `E(q)`.
 
@@ -99,6 +111,8 @@ def input_matrix(theta: float, config: CaraccioloConfig | None = None) -> np.nda
     )
 
 
+# Costruisce la matrice S(q) che parametrizza le velocità compatibili con i vincoli cinematici del modello Caracciolo,
+# legando le pseudovelocità eta alle velocità generalizzate tramite q_dot = S(q) eta.
 def admissibility_matrix(theta: float, config: CaraccioloConfig | None = None) -> np.ndarray:
     """Return the admissibility map `S(q)` from pseudo-velocities to `q_dot`.
 
@@ -123,6 +137,8 @@ def admissibility_matrix(theta: float, config: CaraccioloConfig | None = None) -
     )
 
 
+# Calcola la derivata temporale di S(q), necessaria quando si deriva q_dot = S eta e compare il termine S_dot eta
+# nella proiezione della dinamica completa.
 def admissibility_matrix_dot(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     config: CaraccioloConfig | None = None,
@@ -145,6 +161,8 @@ def admissibility_matrix_dot(
     )
 
 
+# Calcola direttamente i termini della dinamica ridotta proiettando il modello completo nello spazio ammissibile.
+# Restituisce la matrice d'inerzia ridotta, la matrice d'ingresso ridotta e il vettore dei termini non lineari.
 def reduced_dynamics(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     tau: np.ndarray,
@@ -165,6 +183,8 @@ def reduced_dynamics(
     return np.linalg.solve(Mc, Bc @ tau - h_c)
 
 
+# Calcola la matrice M_c = S^T M S, cioè l'inerzia del sistema espressa nelle pseudovelocità che rispettano i vincoli
+# cinematici.
 def constrained_mass_matrix(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     config: CaraccioloConfig | None = None,
@@ -177,6 +197,8 @@ def constrained_mass_matrix(
     return S.T @ M @ S
 
 
+# Calcola la matrice B_c = S^T B che lega le coppie equivalenti agli ingressi della dinamica ridotta dopo la
+# proiezione dei vincoli.
 def constrained_input_matrix(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     config: CaraccioloConfig | None = None,
@@ -189,6 +211,8 @@ def constrained_input_matrix(
     return S.T @ E
 
 
+# Calcola il vettore h_c dei termini di bias della dinamica ridotta, includendo il contributo dovuto a S_dot eta e gli
+# altri termini indipendenti dall'ingresso.
 def constrained_bias_vector(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     disturbance: TerrainDisturbance | None = None,
@@ -212,6 +236,8 @@ def constrained_bias_vector(
     return S.T @ M @ S_dot @ eta + S.T @ c_vec
 
 
+# Restituisce insieme M_c, B_c e h_c per lo stato corrente, fornendo in una sola chiamata tutti i termini
+# dell'equazione M_c eta_dot + h_c = B_c tau usata da plant e controllori.
 def constrained_dynamics_components(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     disturbance: TerrainDisturbance | None = None,
@@ -226,6 +252,8 @@ def constrained_dynamics_components(
     return Mc, Bc, h_c
 
 
+# Costruisce il vettore dei parametri inerziali identificabili del modello ridotto, organizzando massa e inerzia nelle
+# combinazioni che compaiono linearmente nelle equazioni dinamiche.
 def reduced_inertial_parameter_vector(config: CaraccioloConfig | None = None) -> np.ndarray:
     """Return the minimal reduced inertial parameters `[m, J_c]`.
 
@@ -249,6 +277,8 @@ def reduced_inertial_parameter_vector(config: CaraccioloConfig | None = None) ->
     )
 
 
+# Costruisce il vettore dei parametri equivalenti del terreno usati nel modello ridotto, in modo compatibile con il
+# regressore dei termini resistivi.
 def reduced_terrain_parameter_vector(
     *,
     mass: float,
@@ -265,6 +295,8 @@ def reduced_terrain_parameter_vector(
     )
 
 
+# Concatena parametri inerziali e parametri del terreno in un unico vettore esteso, usato dal controllore adattativo
+# per rappresentare tutti i termini incerti con una sola parametrizzazione lineare.
 def reduced_extended_parameter_vector(
     config: CaraccioloConfig | None = None,
     *,
@@ -282,6 +314,8 @@ def reduced_extended_parameter_vector(
     return np.concatenate([inertial, terrain], dtype=float)
 
 
+# Costruisce il regressore Y_i associato ai soli parametri inerziali, tale che il contributo dinamico corrispondente
+# possa essere scritto come Y_i pi_i.
 def constrained_inertial_regressor(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     u: np.ndarray,
@@ -314,6 +348,8 @@ def constrained_inertial_regressor(
     )
 
 
+# Costruisce il regressore Y_t dei termini di terreno, collegando le grandezze di stato e moto ai parametri
+# equivalenti di attrito e resistenza al rotolamento.
 def constrained_terrain_regressor(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     config: CaraccioloConfig | None = None,
@@ -364,6 +400,8 @@ def constrained_terrain_regressor(
     )
 
 
+# Combina regressore inerziale e regressore del terreno in una matrice unica Y, coerente con il vettore parametrico
+# esteso usato dall'adaptive backstepping.
 def constrained_extended_regressor(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     u: np.ndarray,
@@ -377,6 +415,8 @@ def constrained_extended_regressor(
     return np.concatenate([inertial, terrain], axis=1)
 
 
+# Calcola le velocità dei quattro punti di contatto ruota-terreno a partire dallo stato ridotto, così i termini
+# resistivi possono dipendere dal verso e dall'intensità del moto locale delle ruote.
 def wheel_contact_velocities(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     config: CaraccioloConfig | None = None,
@@ -420,6 +460,8 @@ def wheel_contact_velocities(
     return x_i, y_i
 
 
+# Calcola il disturbo equivalente del terreno a partire dallo stato corrente e dai parametri del terreno, trasformando
+# le resistenze ai contatti ruota nel vettore che agisce sulle due coordinate ridotte.
 def terrain_disturbance_from_state(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     mu: float,
@@ -460,6 +502,8 @@ def terrain_disturbance_from_state(
     return TerrainDisturbance(R_x=float(R_x), F_y=float(F_y), M_r=float(M_r))
 
 
+# Calcola le coppie tramite la forma generale del feedback statico del modello ridotto, usando M_c, B_c e h_c per
+# imporre una accelerazione desiderata delle pseudovelocità.
 def static_feedback_torques_general(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     u: np.ndarray,
@@ -480,6 +524,8 @@ def static_feedback_torques_general(
     return np.linalg.solve(Bc, Mc @ u + h_c)
 
 
+# Calcola le stesse coppie del feedback statico usando le espressioni esplicite ricavate per il modello Caracciolo,
+# utile sia per efficienza sia per verificare la coerenza con la formulazione matriciale generale.
 def static_feedback_torques_explicit(
     state: CaraccioloReducedState | CaraccioloState | np.ndarray,
     u: np.ndarray,

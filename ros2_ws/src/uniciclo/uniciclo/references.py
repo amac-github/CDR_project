@@ -16,6 +16,9 @@ PathFunction = Callable[[np.ndarray], PathFrame]
 ReferenceFunction = Callable[[float], ReducedReference]
 
 
+# Calcola il frame di Frenet del path circolare nel punto associato allo stato corrente: determina punto proiettato
+# sul cerchio, versori tangente e normale, curvatura, errore cross-track ed errore di heading da usare nel path
+# following.
 def circle_path_frame(
     state: np.ndarray,
     radius: float = 2.0,
@@ -48,14 +51,21 @@ def circle_path_frame(
     )
 
 
+# Restituisce una funzione di path circolare con raggio fissato, chiudendo il parametro `radius` in una callable che
+# il controllore può interrogare a ogni passo per ottenere il relativo `PathFrame`.
 def circle_path(radius: float = 2.0, direction: float = 1.0) -> PathFunction:
     return partial(circle_path_frame, radius=radius, direction=direction)
 
 
+# Costruisce un riferimento statico nella posa assegnata, con velocità e accelerazioni desiderate nulle; viene usato
+# quando il task richiede mantenimento o regolazione verso una configurazione fissa.
 def stationary_reference(_t: float) -> ReducedReference:
     return ReducedReference(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
+# Genera il riferimento temporale della traiettoria a otto: dalla parametrizzazione in funzione del tempo ricava posa,
+# heading, velocità lineare, yaw rate e relative derivate necessarie sia al controllo cinematico sia al controllo
+# dinamico.
 def figure_eight_reference(t: float, scale: float = 2.2, rate: float = 0.20) -> ReducedReference:
     """Smooth figure-eight trajectory with velocity, acceleration and yaw acceleration."""
     phase = rate * t
@@ -86,6 +96,9 @@ def figure_eight_reference(t: float, scale: float = 2.2, rate: float = 0.20) -> 
     )
 
 
+# Genera un riferimento di velocità appositamente variabile per gli esperimenti di identificazione, combinando
+# componenti temporali che eccitano sia il canale longitudinale sia quello di imbardata e rendono osservabili i
+# parametri dinamici adattativi.
 def velocity_excitation_reference(t: float) -> ReducedReference:
     """Rich bounded velocity reference used by adaptive identification."""
     v = 0.70 + 0.25 * math.sin(0.67 * t) + 0.12 * math.sin(1.47 * t + 0.30)
@@ -95,5 +108,7 @@ def velocity_excitation_reference(t: float) -> ReducedReference:
     return ReducedReference(v, omega, a, alpha, 0.0, 0.0, 0.0)
 
 
+# Restituisce la posa obiettivo usata nell'esperimento di posture regulation, separando la definizione del goal dalla
+# logica del controllore e mantenendo la stessa configurazione di riferimento tra simulazioni diverse.
 def posture_goal() -> np.ndarray:
     return np.array([0.0, 0.0, 0.0], dtype=float)

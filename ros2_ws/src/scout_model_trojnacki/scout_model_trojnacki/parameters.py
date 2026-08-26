@@ -12,6 +12,8 @@ import yaml
 
 
 @dataclass(frozen=True)
+# Raccoglie la geometria fisica dello Scout Mini usata dal modello Trojnacki: passo, carreggiata, raggio e larghezza
+# ruota. Questi valori determinano posizione dei contatti e relazioni cinematiche tra corpo e ruote.
 class Geometry:
     wheelbase: float
     track_width: float
@@ -21,6 +23,8 @@ class Geometry:
 
 
 @dataclass(frozen=True)
+# Contiene i parametri del corpo rigido, in particolare massa, inerzia d'imbardata, altezza del centro di massa e
+# gravità, usati nelle equazioni Newton-Euler e nella distribuzione dei carichi verticali.
 class Body:
     mass: float
     yaw_inertia: float
@@ -29,6 +33,8 @@ class Body:
 
 
 @dataclass(frozen=True)
+# Descrive le proprietà meccaniche della singola ruota, come inerzia di rotazione, resistenza al rotolamento,
+# rigidezza radiale e attrito di imbardata al contatto, che influenzano dinamica di spin e interazione col terreno.
 class Wheel:
     spin_inertia: float
     rolling_resistance: float
@@ -37,6 +43,8 @@ class Wheel:
 
 
 @dataclass(frozen=True)
+# Raccoglie i parametri del pneumatico per il modello di contatto, tra cui rigidezze longitudinale e laterale e
+# coefficiente di attrito, che determinano la relazione tra slip e forze sviluppate a terra.
 class Tire:
     longitudinal_stiffness: float
     lateral_stiffness: float
@@ -45,6 +53,9 @@ class Tire:
 
 
 @dataclass(frozen=True)
+# Contiene i parametri della catena elettromeccanica di ciascun motore: resistenza, induttanza, costante di
+# contro-EMF, costante di coppia, rapporto di riduzione ed efficienza. Da questi valori viene ricavato il guadagno
+# effettivo corrente-coppia.
 class Drive:
     resistance: float
     inductance: float
@@ -54,11 +65,15 @@ class Drive:
     efficiency: float
 
     @property
+    # Restituisce il guadagno complessivo che converte la corrente motore nella coppia disponibile alla ruota,
+    # combinando costante di coppia, rapporto di trasmissione ed efficienza della catena di azionamento.
     def torque_gain(self) -> float:
         return self.efficiency * self.gear_ratio * self.torque_constant
 
 
 @dataclass(frozen=True)
+# Raccoglie i parametri puramente numerici usati per rendere robusto il calcolo del contatto e dello slip, come numero
+# di iterazioni, tolleranza, rilassamento e regolarizzazioni alle basse velocità.
 class Numerics:
     contact_iterations: int
     contact_tolerance: float
@@ -69,6 +84,8 @@ class Numerics:
 
 
 @dataclass(frozen=True)
+# Raggruppa in un unico oggetto geometria, corpo, ruote, pneumatici, drive e parametri numerici del modello fisico
+# Trojnacki, fornendo al plant una configurazione completa e coerente.
 class TrojnackiParameters:
     geometry: Geometry
     body: Body
@@ -77,10 +94,14 @@ class TrojnackiParameters:
     drive: Drive
     numerics: Numerics
 
+    # Restituisce una copia dei parametri Trojnacki sostituendo solo le grandezze elettriche richieste del drive.
+    # Serve a creare casi di mismatch elettrico senza cambiare geometria, pneumatici o dinamica meccanica.
     def with_electrical_parameters(self, *, resistance: float, back_emf: float) -> "TrojnackiParameters":
         return replace(self, drive=replace(self.drive, resistance=float(resistance), back_emf=float(back_emf)))
 
 
+# Restituisce il percorso del file YAML dei parametri Trojnacki installato nella directory `share` del package ROS 2,
+# così il caricamento non dipende dalla posizione sorgente del workspace.
 def _default_path() -> Path:
     try:
         from ament_index_python.packages import get_package_share_directory
@@ -90,6 +111,8 @@ def _default_path() -> Path:
         return Path(__file__).resolve().parents[1] / "config" / "trojnacki_parameters.yaml"
 
 
+# Legge il YAML dei parametri Trojnacki, costruisce le sei sezioni tipizzate `Geometry`, `Body`, `Wheel`, `Tire`,
+# `Drive` e `Numerics` e restituisce la configurazione completa usata dal plant fisico.
 def load_parameters(path: str | Path | None = None) -> TrojnackiParameters:
     """Load the compact YAML file installed with the ROS 2 package."""
     raw = yaml.safe_load(Path(path or _default_path()).read_text(encoding="utf-8"))

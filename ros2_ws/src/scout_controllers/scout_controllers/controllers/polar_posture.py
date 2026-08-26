@@ -19,6 +19,8 @@ import numpy as np
 from scout_controllers.common_math import normalize_angle
 
 
+# Raccoglie i guadagni della legge polare di postura e ne verifica la coerenza con le condizioni di stabilità
+# richieste.
 @dataclass(frozen=True)
 class PolarPostureGains:
     """Tuning and practical bounds for the shared polar posture law."""
@@ -33,6 +35,8 @@ class PolarPostureGains:
     max_omega: float = np.inf
     coordinate_epsilon: float = 1.0e-9
 
+    # Valida i guadagni subito dopo la costruzione, impedendo configurazioni che renderebbero non valida la legge di
+    # regolazione polare.
     def __post_init__(self) -> None:
         positive = {
             "k1": self.k1,
@@ -50,6 +54,8 @@ class PolarPostureGains:
             raise ValueError("Polar posture command bounds must be positive")
 
 
+# Raccoglie comando lineare/angolare, derivate e coordinate polari calcolate dalla legge di postura, così controller
+# e diagnostica usano gli stessi risultati.
 @dataclass(frozen=True)
 class PolarPostureResult:
     """Complete result of one evaluation of the polar posture controller."""
@@ -75,14 +81,20 @@ class PolarPostureResult:
     coordinate_singular: bool
 
 
+# Implementa la regolazione di postura in coordinate polari ρ, α, β con gestione della fase finale di allineamento
+# dell'orientamento.
 class PolarPostureController:
     """Evaluate the single posture outer loop shared by both rover models."""
 
     controller_name = "rob2_polar_posture"
 
+    # Inizializza `PolarPostureController` memorizzando i parametri di costruzione (gains) e preparando cache,
+    # guadagni o stato interno necessari ai passi successivi.
     def __init__(self, gains: PolarPostureGains) -> None:
         self.gains = gains
 
+    # Calcola sinc(α) con una formulazione regolare vicino a zero, evitando instabilità numeriche nella legge
+    # polare.
     @staticmethod
     def _sinc(angle: float) -> float:
         """Numerically stable ``sin(angle) / angle``."""
@@ -92,6 +104,7 @@ class PolarPostureController:
             return 1.0 - angle2 / 6.0 + angle2 * angle2 / 120.0
         return float(np.sin(angle) / angle)
 
+    # Calcola la derivata di sinc necessaria per ottenere in forma analitica le derivate del comando di postura.
     @staticmethod
     def _dsinc(angle: float) -> float:
         """Derivative of ``sinc`` with a small-angle expansion."""
@@ -101,6 +114,8 @@ class PolarPostureController:
             return -angle / 3.0 + angle * angle2 / 30.0
         return float((angle * np.cos(angle) - np.sin(angle)) / (angle * angle))
 
+    # Esprime l'errore di posa nel frame solidale al rover, base per costruire le coordinate polari della
+    # regolazione.
     @staticmethod
     def _body_pose_error(current_pose: np.ndarray, goal_pose: np.ndarray) -> np.ndarray:
         """Return ``[e_x_body, e_y_body, e_yaw]`` for the selected control point."""
@@ -119,6 +134,8 @@ class PolarPostureController:
             dtype=float,
         )
 
+    # Valuta la legge polare per stato e goal correnti e restituisce velocità, yaw rate, relative derivate e
+    # coordinate di errore.
     def evaluate(
         self,
         current_pose: np.ndarray,

@@ -32,6 +32,8 @@ from scout_model_caracciolo.reduction import (
 from scout_model_caracciolo.state import CaraccioloReducedState
 
 
+# Implementa il computed torque Caracciolo: l'outer loop genera le pseudovelocità desiderate e l'inner loop inverte
+# M_c, B_c e h_c per ottenere le due coppie equivalenti.
 class ComputedTorqueCaraccioloController(CaraccioloGeometricOuterLoopBase):
     """Computed torque on the reduced constrained Caracciolo dynamics.
 
@@ -51,6 +53,8 @@ class ComputedTorqueCaraccioloController(CaraccioloGeometricOuterLoopBase):
     command is not altered by actuator saturation.
     """
 
+    # Inizializza `ComputedTorqueCaraccioloController` memorizzando i parametri di costruzione (model, gains) e
+    # preparando cache, guadagni o stato interno necessari ai passi successivi.
     def __init__(self, model: CaraccioloReducedTorqueModelBridge, gains: dict[str, Any] | None = None) -> None:
         super().__init__(model, gains)
         controller_name = self.__class__.__name__
@@ -60,6 +64,8 @@ class ComputedTorqueCaraccioloController(CaraccioloGeometricOuterLoopBase):
         self.k_ct_eta2 = require_gain(self.gains, "k_ct_eta2", controller_name)
         self.max_torque = require_gain(self.gains, "max_torque", controller_name)
 
+    # Costruisce l'accelerazione desiderata delle pseudovelocità con feedback sull'errore e applica l'inversione
+    # della dinamica ridotta per ricavare le coppie.
     def _computed_torque_inner_loop(
         self,
         car_state: CaraccioloReducedState,
@@ -120,6 +126,8 @@ class ComputedTorqueCaraccioloController(CaraccioloGeometricOuterLoopBase):
 
 
 
+    # Adatta il comando dell'outer loop al caso di path following usando la proiezione Frenet prima di passare il
+    # riferimento all'inner loop.
     def _path_body_command(
         self,
         car_state: CaraccioloReducedState,
@@ -136,6 +144,8 @@ class ComputedTorqueCaraccioloController(CaraccioloGeometricOuterLoopBase):
         )
         return body_cmd, body_cmd_dot, pose_error, "path_generic"
 
+    # Esegue un passo completo di controllo: seleziona l'outer loop del task, calcola il riferimento dinamico e
+    # restituisce coppie, riferimenti ruota e diagnostiche.
     def update(
         self,
         state: np.ndarray,

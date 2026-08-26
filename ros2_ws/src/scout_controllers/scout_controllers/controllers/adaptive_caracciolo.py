@@ -36,6 +36,8 @@ from scout_model_caracciolo.reduction import (
 from scout_model_caracciolo.state import CaraccioloReducedState
 
 
+# Estende il backstepping Caracciolo con parametrizzazione lineare e stima online di massa, inerzia e termini
+# equivalenti del terreno.
 class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloController):
     """Adaptive backstepping on the reduced constrained Caracciolo dynamics.
 
@@ -66,6 +68,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
     adaptation_mode_code_value = 2.0
     adaptation_policy_cls: type[BaseCaraccioloAdaptationPolicy] = PureGradientCaraccioloAdaptationPolicy
 
+    # Inizializza `_BaseAdaptiveBacksteppingCaraccioloController` memorizzando i parametri di costruzione (model,
+    # gains) e preparando cache, guadagni o stato interno necessari ai passi successivi.
     def __init__(self, model: CaraccioloReducedTorqueModelBridge, gains: dict[str, Any] | None = None) -> None:
         super().__init__(model, gains)
         # Nominal reduced parameters come from the controller-side model, while
@@ -137,6 +141,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         self._last_composite_target = self._parameter_hat.copy()
         self._last_information_eigenvalues = np.zeros(4, dtype=float)
 
+    # Azzera la memoria interna di `_BaseAdaptiveBacksteppingCaraccioloController` prima di un nuovo esperimento,
+    # evitando che cache, progressi o stime del run precedente influenzino il successivo.
     def reset(self) -> None:
         super().reset()
         self._parameter_hat = self._adaptation_policy.reset_parameter_hat()
@@ -148,34 +154,57 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         self._last_composite_target = self._parameter_hat.copy()
         self._last_information_eigenvalues.fill(0.0)
 
+    # Calcola il risultato di `parameter_hat` a partire da dati interni nell'ambito della adaptive backstepping
+    # Caracciolo e identificazione online dei parametri, restituendo la quantità intermedia usata dai passaggi
+    # successivi del file.
     @property
     def parameter_hat(self) -> np.ndarray:
         return self._parameter_hat.copy()
 
+    # Calcola il risultato di `mass_hat` a partire da dati interni nell'ambito della adaptive backstepping
+    # Caracciolo e identificazione online dei parametri, restituendo la quantità intermedia usata dai passaggi
+    # successivi del file.
     @property
     def mass_hat(self) -> float:
         return float(self._parameter_hat[0])
 
+    # Calcola il risultato di `jc_hat` a partire da dati interni nell'ambito della adaptive backstepping Caracciolo
+    # e identificazione online dei parametri, restituendo la quantità intermedia usata dai passaggi successivi del
+    # file.
     @property
     def jc_hat(self) -> float:
         return float(self._parameter_hat[1])
 
+    # Calcola il risultato di `k_mu_hat` a partire da dati interni nell'ambito della adaptive backstepping
+    # Caracciolo e identificazione online dei parametri, restituendo la quantità intermedia usata dai passaggi
+    # successivi del file.
     @property
     def k_mu_hat(self) -> float:
         return float(self._parameter_hat[2])
 
+    # Calcola il risultato di `k_fr_hat` a partire da dati interni nell'ambito della adaptive backstepping
+    # Caracciolo e identificazione online dei parametri, restituendo la quantità intermedia usata dai passaggi
+    # successivi del file.
     @property
     def k_fr_hat(self) -> float:
         return float(self._parameter_hat[3])
 
+    # Calcola il risultato di `terrain_mu_hat` a partire da dati interni nell'ambito della adaptive backstepping
+    # Caracciolo e identificazione online dei parametri, restituendo la quantità intermedia usata dai passaggi
+    # successivi del file.
     @property
     def terrain_mu_hat(self) -> float:
         return self.k_mu_hat / max(self.mass_hat, self._EPS)
 
+    # Calcola il risultato di `terrain_f_r_hat` a partire da dati interni nell'ambito della adaptive backstepping
+    # Caracciolo e identificazione online dei parametri, restituendo la quantità intermedia usata dai passaggi
+    # successivi del file.
     @property
     def terrain_f_r_hat(self) -> float:
         return self.k_fr_hat / max(self.mass_hat, self._EPS)
 
+    # Costruisce il regressore dinamico che lega parametri incerti e coppia equivalente, combinando parte inerziale
+    # e contributi del terreno.
     def _adaptation_regressor(
         self,
         car_state: CaraccioloReducedState,
@@ -194,6 +223,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
             gravity=self.model.plant_config.terrain_nominal.gravity,
         )
 
+    # Ricava la derivata del riferimento delle pseudovelocità usata sia nel comando adattativo sia nel regressore
+    # parametrico.
     def _reference_pseudovelocity_dot(
         self,
         body_cmd_dot: np.ndarray,
@@ -232,6 +263,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
             dtype=float,
         )
 
+    # Calcola il termine di feedback previsto dalla derivazione Lyapunov dell'adaptive backstepping, separandolo
+    # dalla parte parametrica del comando.
     def _theoretical_feedback_term(
         self,
         adaptation_surface: np.ndarray,
@@ -247,6 +280,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
             dtype=float,
         ) - np.asarray(lyapunov_gradient, dtype=float).reshape(2)
 
+    # Aggiorna il vettore dei parametri stimati con la legge adattativa, applicando maschere di identificazione,
+    # correzione composita e proiezione nei limiti.
     def _update_parameters(
         self,
         adaptation_regressor: np.ndarray,
@@ -292,6 +327,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
             step.composite_parameter_dot.copy(),
         )
 
+    # Accumula informazione regressiva dai campioni di identificazione per costruire il termine composito che
+    # accelera la convergenza dei parametri.
     def _accumulate_composite_regression(
         self,
         car_state: CaraccioloReducedState,
@@ -371,6 +408,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         symmetric = 0.5 * (self._information_matrix + self._information_matrix.T)
         self._last_information_eigenvalues = np.maximum(np.linalg.eigvalsh(symmetric), 0.0)
 
+    # Calcola la correzione parametrica ottenuta dall'informazione regressiva accumulata, attivandola solo quando la
+    # matrice informativa è sufficientemente eccitata.
     def _composite_parameter_correction(
         self,
         parameter_hat: np.ndarray,
@@ -399,6 +438,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         mask = np.clip(np.asarray(channel_mask, dtype=float).reshape(4), 0.0, 1.0)
         return mask * self._composite_gain * (target - np.asarray(parameter_hat, dtype=float).reshape(4))
 
+    # Memorizza comando e regressore del canale di identificazione corrente per poter usare il dato misurato
+    # nell'aggiornamento composito successivo.
     def _remember_identification_command(
         self,
         car_state: CaraccioloReducedState,
@@ -409,6 +450,7 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         self._previous_torque_cmd = np.asarray(torque_cmd, dtype=float).reshape(2).copy()
         self._previous_identification_time = float(time)
 
+    # Proietta le stime di massa, inerzia e parametri terreno nei relativi intervalli fisicamente ammessi.
     def _project_parameter_hat(self, parameter_hat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Project estimates back to a physically meaningful parameter region.
 
@@ -440,6 +482,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
 
         return projected, projection_active
 
+    # Determina quali parametri possono essere aggiornati nel task corrente e restituisce una maschera che evita di
+    # adattare canali non sufficientemente eccitati.
     def _identification_channel_mask_and_code(self, reference: CaraccioloReferenceSample) -> tuple[np.ndarray, float]:
         """Select which adaptive channels are allowed to move for this sample.
 
@@ -450,6 +494,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
         del reference
         return np.ones(4, dtype=float), 0.0
 
+    # Esegue backstepping e adattamento al passo corrente: costruisce regressore, aggiorna le stime e calcola le
+    # coppie usando i parametri stimati.
     def update(
         self,
         state: np.ndarray,
@@ -605,6 +651,8 @@ class _BaseAdaptiveBacksteppingCaraccioloController(BacksteppingCaraccioloContro
 
 
 
+# Versione concreta dell'adaptive backstepping Caracciolo usata negli esperimenti, con politica di identificazione
+# dei canali coerente con i task della campagna.
 class AdaptiveBacksteppingCaraccioloController(_BaseAdaptiveBacksteppingCaraccioloController):
     """Adaptive backstepping with the pure-gradient law used in the slides."""
 
@@ -613,6 +661,9 @@ class AdaptiveBacksteppingCaraccioloController(_BaseAdaptiveBacksteppingCaraccio
     adaptation_mode_code_value = 2.0
     adaptation_policy_cls = PureGradientCaraccioloAdaptationPolicy
 
+    # Calcola il risultato di `_identification_channel_mask_and_code` a partire da reference nell'ambito della
+    # adaptive backstepping Caracciolo e identificazione online dei parametri, restituendo la quantità intermedia
+    # usata dai passaggi successivi del file.
     def _identification_channel_mask_and_code(
         self,
         reference: CaraccioloReferenceSample,

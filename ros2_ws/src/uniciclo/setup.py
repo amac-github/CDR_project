@@ -15,7 +15,7 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    maintainer="Alex",
+    maintainer="Alexandru Mina Amariei Cojocaru",
     maintainer_email="a.amarieicojocaru@gmail.com",
     description="Modello, controllori e figure dell'uniciclo usati nella presentazione.",
     license="Proprietary",

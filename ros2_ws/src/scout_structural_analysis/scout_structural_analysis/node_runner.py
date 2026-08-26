@@ -15,6 +15,9 @@ from .io_utils import save_analysis_result
 AnalysisFunction = Callable[[], dict[str, Any]]
 
 
+# Esegue un'analisi strutturale all'interno di un nodo ROS 2 one-shot: inizializza rclpy, crea il nodo con il nome
+# richiesto, richiama la funzione di analisi, salva il risultato nel file indicato e chiude correttamente nodo e
+# runtime ROS 2.
 def run_analysis_node(
     *,
     node_name: str,

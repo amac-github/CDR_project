@@ -34,6 +34,8 @@ from scout_model_caracciolo.reduction import (
 from scout_model_caracciolo.state import CaraccioloReducedState
 
 
+# Implementa il backstepping Caracciolo collegando errore geometrico ed errore sulle pseudovelocità tramite una
+# funzione di Lyapunov prima dell'inversione dinamica.
 class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
     """Backstepping on the reduced constrained Caracciolo dynamics.
 
@@ -49,6 +51,8 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
     constrained dynamics for the physical wheel-side equivalent torques.
     """
 
+    # Inizializza `BacksteppingCaraccioloController` memorizzando i parametri di costruzione (model, gains) e
+    # preparando cache, guadagni o stato interno necessari ai passi successivi.
     def __init__(self, model: CaraccioloReducedTorqueModelBridge, gains: dict[str, Any] | None = None) -> None:
         super().__init__(model, gains)
         controller_name = self.__class__.__name__
@@ -60,12 +64,16 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
         self.p_bs_eta2 = require_gain(self.gains, "p_bs_eta2", controller_name)
         self.max_torque = require_gain(self.gains, "max_torque", controller_name)
 
+    # Calcola il peso del potenziale associato all'errore di yaw, modulandone il contributo nella funzione di
+    # Lyapunov in funzione del task.
     def _yaw_potential_scale(self, outer_mode: str) -> float:
         """Select the yaw-potential scaling used by the generic Lyapunov term."""
         if outer_mode.startswith("posture"):
             return max(self.posture_lambda, 1.0e-9)
         return 1.0 / max(self.lambda_track_y, 1.0e-9)
 
+    # Calcola il termine di gradiente della funzione di Lyapunov che accoppia errore di posa e dinamica delle
+    # pseudovelocità nel backstepping.
     def _generic_lyapunov_gradient_term(self, pose_error: np.ndarray, outer_mode: str) -> np.ndarray:
         """Gradient contribution `g(e)^T V_e` for trajectory/path modes."""
         e1, _e2, e3 = np.asarray(pose_error, dtype=float)
@@ -82,6 +90,7 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
             dtype=float,
         )
 
+    # Costruisce comando virtuale, errore dinamico e termini Lyapunov specifici del trajectory tracking.
     def _trajectory_backstepping_design(
         self,
         car_state: CaraccioloReducedState,
@@ -91,6 +100,8 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
         body_cmd, body_cmd_dot, pose_error, _ = self._trajectory_body_command(car_state, reference)
         return body_cmd, body_cmd_dot, pose_error, "trajectory", "trajectory_lyapunov", {}
 
+    # Costruisce il disegno backstepping per la regolazione di postura usando la legge polare e il relativo
+    # potenziale di stabilizzazione.
     def _posture_regulation_backstepping_design(
         self,
         car_state: CaraccioloReducedState,
@@ -153,6 +164,8 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
             },
         )
 
+    # Costruisce il backstepping per path following a partire dalla proiezione Frenet e dagli errori geometrici
+    # rispetto al percorso.
     def _path_backstepping_design(
         self,
         car_state: CaraccioloReducedState,
@@ -171,6 +184,7 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
             "path_tracking_reference": tracking_reference,
         }
 
+    # Seleziona il disegno backstepping coerente con il task e restituisce i termini comuni usati dall'inner loop.
     def _gamma_design(
         self,
         car_state: CaraccioloReducedState,
@@ -184,6 +198,8 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
         return self._trajectory_backstepping_design(car_state, reference)
 
 
+    # Combina errore sulle pseudovelocità, feedforward e termine Lyapunov per ottenere l'accelerazione desiderata,
+    # quindi calcola le coppie tramite il modello ridotto.
     def _backstepping_inner_loop(
         self,
         car_state: CaraccioloReducedState,
@@ -256,6 +272,8 @@ class BacksteppingCaraccioloController(CaraccioloGeometricOuterLoopBase):
         return tau_cmd, u_cmd, u_cmd_applied, nu_des, lyapunov_gradient, -nu_error
 
 
+    # Esegue il disegno backstepping del task e restituisce le coppie equivalenti insieme ai riferimenti ruota e
+    # alle diagnostiche della funzione di Lyapunov.
     def update(
         self,
         state: np.ndarray,

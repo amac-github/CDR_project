@@ -1,9 +1,9 @@
 # Copyright (c) 2026 Alexandru Mina Amariei Cojocaru. All rights reserved.
 # No license is granted for use, copying, modification, or distribution without prior written permission.
 
-# Provenienza dei parametri. Questa sezione e documentaria e non viene letta
-# dal loader numerico. Evita di presentare engineering estimates come dati di
-# targa e chiarisce perche alcuni parametri effettivi differiscono dal modello
+# Provenienza dei parametri. Questa sezione è documentaria e non viene letta
+# dal loader numerico. Evita di presentare stime come dati di
+# e chiarisce perche alcuni parametri effettivi differiscono dal modello
 # wheel-by-wheel Trojnacki.
 metadata:
   model_role: control-oriented reduced Caracciolo model
@@ -16,9 +16,9 @@ metadata:
     - vehicle.wheel_radius
     - modeling.d0
   notes:
-    - wheel_radius=0.10 m is an effective radius retained by the reduced control-oriented calibration; it is not claimed to be the measured tire radius.
-    - inertia_z=1.0 kg m^2 is a reduced planar engineering estimate; Trojnacki uses a separate rigid-body inertia proxy for the physics-oriented plant.
-    - numerical performance is compared controller-by-controller within each model; the final cross-model comparison is qualitative, not a ranking based on these non-identical parameterizations.
+    - wheel_radius is unified to the Scout Mini physical value used by the Trojnacki plant.
+    - inertia_z is unified to the Scout Mini physical value used by the Trojnacki plant.
+    - numerical performance is compared controller-by-controller within each model; common physical parameters are intentionally aligned across the three model branches before cross-model comparison.
 
 # Parametri nominali per il ramo Caracciolo.
 # Le sezioni richieste dal loader sono: vehicle, terrain_nominal, modeling, fl.
@@ -28,7 +28,7 @@ vehicle:
   # Massa totale del rover [kg].
   mass: 20.0
   # Momento d'inerzia attorno all'asse z del modello planare [kg m^2].
-  inertia_z: 1.0
+  inertia_z: 1.29101944
   # Passo totale L = a + b [m]. Nel config fisico interno viene diviso
   # simmetricamente in semipasso anteriore e posteriore.
   wheelbase: 0.452
@@ -36,7 +36,7 @@ vehicle:
   track_width: 0.450
   # Raggio nominale ruota [m], usato nelle riduzioni cinematiche e nella
   # mappatura tra moto del corpo e velocita' angolari ruota.
-  wheel_radius: 0.10
+  wheel_radius: 0.0875
 
 terrain_nominal:
   # Coefficiente nominale di attrito Coulomb usato dai plant Caracciolo estesi

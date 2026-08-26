@@ -16,6 +16,8 @@ from scout_controllers.gains import require_gain
 ProjectParameterHatFn = Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]
 
 
+# Raccoglie il risultato di un aggiornamento adattativo: nuove stime, derivata parametrica, regressore, superficie
+# di errore e indicatori di attivazione.
 @dataclass(frozen=True)
 class CaraccioloAdaptationStep:
     """Values produced by one discrete parameter update."""
@@ -31,11 +33,15 @@ class CaraccioloAdaptationStep:
     leakage: np.ndarray
 
 
+# Definisce l'interfaccia comune delle politiche di adattamento Caracciolo e centralizza stima iniziale, reset,
+# maschere e limiti dei parametri.
 class BaseCaraccioloAdaptationPolicy:
     """Common interface for the adaptive update used by the controller."""
 
     _EPS = 1.0e-6
 
+    # Inizializza `BaseCaraccioloAdaptationPolicy` memorizzando i parametri di costruzione (gains) e preparando
+    # cache, guadagni o stato interno necessari ai passi successivi.
     def __init__(
         self,
         gains: dict[str, object],
@@ -65,19 +71,26 @@ class BaseCaraccioloAdaptationPolicy:
                 raise ValueError(f"{controller_name}.adaptation_gain_matrix must be positive definite")
             self._adaptation_gain = matrix
 
+    # Restituisce il vettore iniziale delle stime parametrizzate usato all'avvio di ogni esperimento adattativo.
     @property
     def parameter_hat0(self) -> np.ndarray:
         return self._parameter_hat0.copy()
 
+    # Reimposta le stime ai valori iniziali definiti dalla politica, eliminando la memoria di adattamento
+    # dell'esperimento precedente.
     def reset_parameter_hat(self) -> np.ndarray:
         return self.parameter_hat0
 
+    # Costruisce la maschera che abilita solo i parametri identificabili nel canale corrente, impedendo
+    # aggiornamenti privi di informazione.
     @staticmethod
     def _channel_mask(channel_mask: np.ndarray | None) -> np.ndarray:
         if channel_mask is None:
             return np.ones(4, dtype=float)
         return np.clip(np.asarray(channel_mask, dtype=float).reshape(4), 0.0, 1.0)
 
+    # Definisce il contratto dell'aggiornamento adattativo: riceve regressore ed errore e deve restituire nuove
+    # stime e diagnostiche coerenti.
     def update(
         self,
         *,
@@ -92,9 +105,13 @@ class BaseCaraccioloAdaptationPolicy:
         raise NotImplementedError
 
 
+# Implementa una legge adattativa a gradiente puro, in cui la variazione dei parametri è proporzionale a regressore,
+# superficie di errore e guadagni di adattamento.
 class PureGradientCaraccioloAdaptationPolicy(BaseCaraccioloAdaptationPolicy):
     """Discrete form of the Lyapunov cancellation law ``Gamma Y^T s``."""
 
+    # Calcola il passo di adattamento a gradiente, applica maschera e proiezione ai parametri e restituisce tutte le
+    # grandezze diagnostiche dell'aggiornamento.
     def update(
         self,
         *,

@@ -28,6 +28,9 @@ from scout_model_caracciolo.reduction import (
 from scout_model_caracciolo.state import CaraccioloReducedState
 
 
+# Adatta il modello Caracciolo ridotto all'interfaccia comune del simulatore. Gestisce lo stato a 5 variabili,
+# costruisce i riferimenti per i controllori in coppia, applica il comando al plant e ricava i segnali usati da log e
+# grafici.
 class CaraccioloReducedTorqueModelBridge:
     """Bridge for the reduced torque-level Caracciolo model.
 
@@ -36,6 +39,9 @@ class CaraccioloReducedTorqueModelBridge:
     physical command is `[tau1, tau2]`.
     """
 
+    # Memorizza la configurazione nominale e quella del plant effettivo e prepara le variabili interne del bridge. La
+    # distinzione permette di simulare mismatch mantenendo separati modello assunto dal controllore e plant realmente
+    # integrato.
     def __init__(
         self,
         config: CaraccioloConfig | None = None,
@@ -61,6 +67,9 @@ class CaraccioloReducedTorqueModelBridge:
         if self.terrain_f_r < 0.0:
             raise ValueError("terrain_f_r must be nonnegative for Caracciolo reduced plant")
 
+    # Costruisce il vettore di disturbo effettivamente applicato al plant ridotto, usando i parametri del terreno
+    # della configurazione del plant. Questo contributo entra nella dinamica insieme ai termini nominali e consente di
+    # rappresentare resistenze e mismatch del terreno.
     def _plant_disturbance(self, state: CaraccioloReducedState | np.ndarray) -> TerrainDisturbance:
         """Return the reduced terrain disturbance acting on the actual plant."""
         reduced = state if isinstance(state, CaraccioloReducedState) else CaraccioloReducedState.from_vector(state)
@@ -74,16 +83,22 @@ class CaraccioloReducedTorqueModelBridge:
         )
 
     @staticmethod
+    # Recupera in modo sicuro una quantità opzionale associata al path, usando un valore di default quando non è
+    # disponibile. Serve a trattare con la stessa interfaccia riferimenti di trajectory tracking e path following.
     def _path_value(path_data: dict[str, Any], key: str) -> Any:
         """Fetch a required path-metadata field with a clear error message."""
         if key not in path_data:
             raise KeyError(f"Caracciolo reduced reference is missing required path_data['{key}']")
         return path_data[key]
 
+    # Restituisce lo stato ridotto iniziale nullo nel formato [X, Y, theta, eta1, eta2], usato dal simulatore quando
+    # non viene fornita una condizione iniziale derivata dallo scenario.
     def default_state(self) -> np.ndarray:
         """Return the default reduced state in canonical vector form."""
         return CaraccioloReducedState().as_vector()
 
+    # Costruisce lo stato ridotto iniziale a partire dal riferimento del primo istante, convertendo posa, velocità
+    # lineare e yaw rate nelle pseudovelocità eta1 ed eta2 richieste dalla formulazione Caracciolo.
     def initial_state_from_reference(self, reference: CaraccioloReferenceSample) -> np.ndarray:
         """Build the reduced state from the shared physical initial condition."""
         path_data = dict(reference.path_data)
@@ -111,6 +126,8 @@ class CaraccioloReducedTorqueModelBridge:
             + float(self._path_value(path_data, "initial_offset_eta2")),
         ).as_vector()
 
+    # Azzera la memoria interna del bridge prima di un nuovo esperimento, evitando che variabili ausiliarie usate per
+    # riferimenti o geometria mantengano informazioni provenienti da una simulazione precedente.
     def reset_runtime_state(self, state: np.ndarray | None = None) -> None:
         """Reset bridge-side runtime memory.
 
@@ -119,6 +136,9 @@ class CaraccioloReducedTorqueModelBridge:
         """
         self.reference_manager.reset()
 
+    # Calcola la derivata dello stato ridotto per una data coppia equivalente: combina la cinematica della posa con
+    # l'accelerazione delle pseudovelocità ottenuta dalla dinamica del plant, includendo anche il disturbo effettivo
+    # del terreno.
     def state_derivative(self, state: np.ndarray, torque_cmd: np.ndarray) -> np.ndarray:
         """Return the derivative of the reduced 5-state plant under wheel torques."""
         reduced = CaraccioloReducedState.from_vector(state)
@@ -148,6 +168,8 @@ class CaraccioloReducedTorqueModelBridge:
             dtype=float,
         )
 
+    # Estrae le due coppie dal `CaraccioloTorqueControlStep` e integra il modello ridotto per un intervallo `dt`,
+    # restituendo al simulatore il nuovo stato dopo l'applicazione del comando.
     def integrate_control_step(self, state: np.ndarray, step: CaraccioloTorqueControlStep, dt: float) -> np.ndarray:
         """Advance the reduced plant by one RK4 step using wheel torques."""
         tau = getattr(step, "torque_cmd", None)
@@ -161,11 +183,15 @@ class CaraccioloReducedTorqueModelBridge:
         k4 = self.state_derivative(x0 + dt * k3, tau)
         return x0 + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
 
+    # Estrae dallo stato ridotto la posa [X, Y, theta], così il simulatore può usare una rappresentazione uniforme
+    # indipendentemente dalle pseudovelocità interne del modello.
     def pose_from_state(self, state: np.ndarray) -> np.ndarray:
         """Extract `[X, Y, theta]` from the reduced state vector."""
         reduced = CaraccioloReducedState.from_vector(state)
         return reduced.pose.copy()
 
+    # Converte le pseudovelocità eta1 ed eta2 nelle velocità fisiche del corpo, in particolare velocità longitudinale
+    # e yaw rate, necessarie a riferimenti, diagnostiche e confronti tra controllori.
     def body_from_state(self, state: np.ndarray) -> np.ndarray:
         """Return the bridge body view `[v_x, omega_z]`.
 
@@ -176,6 +202,9 @@ class CaraccioloReducedTorqueModelBridge:
         omega_z = -reduced.eta2 / self.plant_config.physical.d0
         return np.array([reduced.eta1, omega_z], dtype=float)
 
+    # Trasforma velocità lineare e yaw rate desiderati nelle quattro velocità ruota equivalenti secondo la geometria
+    # del rover. I valori risultanti vengono usati soprattutto per logging e confronto con gli altri rami di
+    # controllo.
     def body_to_wheel_reference(
         self,
         v_ref: float,
@@ -200,6 +229,9 @@ class CaraccioloReducedTorqueModelBridge:
         )
 
 
+    # Converte il campione generico dello scenario nel riferimento completo richiesto dai controllori Caracciolo in
+    # coppia, includendo posa, velocità, accelerazioni, pseudovelocità e informazioni specifiche di posture,
+    # trajectory tracking o path following.
     def make_reference(
         self,
         *,
@@ -271,6 +303,8 @@ class CaraccioloReducedTorqueModelBridge:
             path_data=path_data,
         )
 
+    # Costruisce il riferimento del punto di look-ahead a partire dal riferimento del corpo, calcolando posizione e
+    # derivate necessarie alle leggi geometriche e alla diagnostica anche nel ramo a modello ridotto.
     def make_output_reference(
         self,
         *,
@@ -324,6 +358,8 @@ class CaraccioloReducedTorqueModelBridge:
 
 
 
+    # Ricava dallo stato ridotto le grandezze da registrare durante la simulazione, come posa, velocità del corpo,
+    # pseudovelocità, output di look-ahead e altri segnali necessari a metriche e grafici.
     def compute_signals(
         self, state: np.ndarray, reference: CaraccioloReferenceSample | None = None
     ) -> dict[str, np.ndarray]:

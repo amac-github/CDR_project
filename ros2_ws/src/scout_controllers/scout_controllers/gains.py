@@ -26,6 +26,8 @@ except ImportError:  # pragma: no cover
     get_package_share_directory = None
 
 
+# Ricava il percorso predefinito del file YAML dei guadagni installato nel package ROS 2, evitando dipendenze da
+# percorsi assoluti.
 def _default_gains_path(filename: str) -> str:
     """Return the default path for a gains YAML file.
 
@@ -42,11 +44,15 @@ def _default_gains_path(filename: str) -> str:
     return str(source_path)
 
 
+# Restituisce il file YAML dei guadagni Caracciolo usato quando il chiamante non specifica una configurazione
+# alternativa.
 def default_caracciolo_gains_file() -> str:
     """Return the default Caracciolo gains YAML path."""
     return _default_gains_path("controller_gains_caracciolo.yaml")
 
 
+# Carica dal YAML il profilo di guadagni richiesto, verifica che la sezione esista e restituisce i valori in una
+# mappa numerica pronta per il controllore.
 def load_gains_profile(
     path: str | Path | None,
     controller_type: str,
@@ -90,6 +96,8 @@ def load_gains_profile(
     return dict(gains)
 
 
+# Estrae un singolo guadagno obbligatorio dal profilo e solleva un errore esplicito se la chiave manca o non
+# contiene un valore numerico.
 def require_gain(gains: dict[str, Any], key: str, controller_name: str) -> float:
     """Fetch one required scalar gain and coerce it to float."""
     if key not in gains:

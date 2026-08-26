@@ -23,6 +23,8 @@ from scout_model_caracciolo.config import CaraccioloConfig, load_config
 
 
 @dataclass(frozen=True)
+# Raccoglie in un'unica struttura tutte le grandezze di riferimento usate dal modello Caracciolo: posa e velocità del
+# corpo, catena dell'output di look-ahead e informazioni ausiliarie necessarie ai diversi controllori e ai grafici.
 class CaraccioloReferenceSample:
     """One fully expanded reference sample for the Caracciolo pipeline.
 
@@ -57,25 +59,37 @@ class CaraccioloReferenceSample:
     path_data: dict[str, Any] = field(default_factory=dict)
 
 
+# Costruisce riferimenti cinematicamente coerenti per il modello Caracciolo a partire da traiettorie geometriche o
+# temporali. Gestisce continuità dell'heading e conversione tra riferimento dell'output di look-ahead e riferimento
+# del corpo.
 class CaraccioloReferenceManager:
     """Build Caracciolo references from analytic trajectories or explicit body kinematics."""
 
+    # Memorizza la configurazione del modello e inizializza la memoria usata per rendere continuo l'heading tra
+    # campioni consecutivi, evitando salti artificiali di 2π nelle derivate del riferimento.
     def __init__(self, config: CaraccioloConfig | None = None) -> None:
         """Store the configuration and initialize heading continuity memory."""
         self.config = load_config() if config is None else config
         self._last_heading = 0.0
 
+    # Azzera la memoria dell'heading continuo prima di una nuova simulazione, così il primo riferimento del nuovo
+    # esperimento non dipende dall'ultimo orientamento calcolato in quello precedente.
     def reset(self) -> None:
         """Forget the previous heading anchor used for unwrap continuity."""
         self._last_heading = 0.0
 
     @staticmethod
+    # Trasforma un angolo geometrico nel valore equivalente più vicino all'heading precedente, mantenendo la stessa
+    # direzione fisica ma evitando discontinuità numeriche quando l'angolo attraversa ±π.
     def _continuous_heading(raw_heading: float, anchor: float) -> float:
         """Unwrap a heading so it stays continuous near the previous sample."""
         if not np.isfinite(anchor):
             return float(raw_heading)
         return float(anchor + np.arctan2(np.sin(raw_heading - anchor), np.cos(raw_heading - anchor)))
 
+    # Ricostruisce posa, velocità lineare e yaw rate del corpo a partire dalla posizione e dalla velocità del punto di
+    # look-ahead. Questa inversione permette di definire una traiettoria sull'output controllato e ottenere un
+    # riferimento compatibile con il rover.
     def _pose_body_from_output(
         self,
         z: np.ndarray,
@@ -130,6 +144,9 @@ class CaraccioloReferenceManager:
         body_dot = np.array([tangential_accel, np.nan], dtype=float)
         return pose, body, body_dot
 
+    # Calcola posizione, velocità, accelerazione e jerk del punto di look-ahead usando direttamente le grandezze
+    # cinematiche del corpo e le loro derivate. Fornisce così la catena completa richiesta dal feedback linearization
+    # senza ricorrere a differenze numeriche.
     def _output_chain_from_explicit_kinematics(
         self,
         *,
@@ -175,6 +192,9 @@ class CaraccioloReferenceManager:
         return z, z_dot, z_ddot, z_dddot
 
     @staticmethod
+    # Verifica che il riferimento del corpo e quello dell'output descrivano effettivamente lo stesso moto entro le
+    # tolleranze previste, intercettando errori di segno, convenzione o derivazione prima che raggiungano i
+    # controllori.
     def _validate_consistency(
         *,
         label: str,
@@ -192,6 +212,9 @@ class CaraccioloReferenceManager:
             f"explicit Caracciolo kinematics are inconsistent with supplied {label}; max_abs_error={max_abs:.3e}"
         )
 
+    # Costruisce un `CaraccioloReferenceSample` completo partendo da una traiettoria assegnata direttamente al punto
+    # di look-ahead. Ricava il moto del corpo, completa la catena delle derivate e controlla la coerenza tra
+    # rappresentazione cartesiana e modello.
     def from_output_trajectory(
         self,
         *,
@@ -342,6 +365,8 @@ class CaraccioloReferenceManager:
             path_data=dict(path_data),
         )
 
+    # Genera un riferimento rettilineo con velocità e orientamento assegnati, costruendo in forma analitica posa del
+    # corpo e catena dell'output necessarie ai controllori Caracciolo.
     def straight(
         self,
         time: float,
@@ -383,6 +408,8 @@ class CaraccioloReferenceManager:
             },
         )
 
+    # Genera una traiettoria circolare temporizzata del punto di look-ahead e la converte nel corrispondente
+    # riferimento del corpo, fornendo anche velocità, accelerazioni e jerk analitici per il tracking.
     def circle(
         self,
         time: float,
@@ -449,10 +476,15 @@ class CaraccioloReferenceManager:
             path_data=path_data,
         )
 
+    # Genera la descrizione geometrica di un path circolare per il path following, mantenendola distinta dalla
+    # traiettoria temporizzata: il punto da seguire viene determinato in base alla posizione corrente e non imposto
+    # direttamente dal tempo.
     def track_circle(self, time: float, **kwargs: Any) -> CaraccioloReferenceSample:
         """Convenience wrapper for circular path-tracking mode."""
         return self.circle(time, reference_mode="path", **kwargs)
 
+    # Genera il riferimento analitico a otto usato nel trajectory tracking, calcolando la catena cinematica necessaria
+    # e convertendola in una `CaraccioloReferenceSample` coerente con il punto di look-ahead e con la posa del rover.
     def figure8(
         self,
         time: float,

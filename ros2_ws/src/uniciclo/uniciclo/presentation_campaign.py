@@ -56,6 +56,8 @@ TASK_TITLES = {
 }
 
 
+# Applica lo stile grafico comune usato nelle figure della presentazione, impostando griglia, etichette e aspetto
+# degli assi in modo uniforme tra tutti i plot generati dalla campagna.
 def _style() -> None:
     plt.rcParams.update(
         {
@@ -73,10 +75,15 @@ def _style() -> None:
     )
 
 
+# Normalizza una sequenza di angoli nell'intervallo principale, così gli errori di orientamento nei grafici non
+# mostrano salti artificiali di 2pi.
 def _wrap(angle: np.ndarray | float) -> np.ndarray | float:
     return np.arctan2(np.sin(angle), np.cos(angle))
 
 
+# Calcola l'ascissa curvilinea cumulativa di una traiettoria a partire dai punti XY; viene usata come coordinata
+# orizzontale nei grafici in cui interessa confrontare l'errore rispetto alla distanza percorsa invece che rispetto al
+# tempo.
 def _arc_length(result: ExperimentResult) -> np.ndarray:
     points = np.asarray(result.reference_pose[:, :2], dtype=float)
     if len(points) < 2:
@@ -87,6 +94,8 @@ def _arc_length(result: ExperimentResult) -> np.ndarray:
     return np.concatenate(([0.0], np.cumsum(increments)))
 
 
+# Ricava dal risultato di simulazione gli errori di posizione, orientamento e tracking necessari ai grafici,
+# scegliendo la formulazione coerente con il task eseguito (postura, traiettoria o path following).
 def _errors(result: ExperimentResult) -> tuple[np.ndarray, np.ndarray]:
     if result.spec.task == "path_following":
         return (
@@ -103,6 +112,8 @@ def _errors(result: ExperimentResult) -> tuple[np.ndarray, np.ndarray]:
     return position, np.asarray(heading, dtype=float)
 
 
+# Costruisce i vertici di una sagoma orientata del robot a partire da posizione e heading, così la posa può essere
+# disegnata nel piano senza dipendere da un modello grafico esterno.
 def _pose_vertices(pose: np.ndarray, length: float) -> np.ndarray:
     x, y, theta = (float(value) for value in pose[:3])
     body = np.array(
@@ -114,6 +125,8 @@ def _pose_vertices(pose: np.ndarray, length: float) -> np.ndarray:
     return body @ rotation.T + np.array([x, y])
 
 
+# Disegna su un asse una singola posa del robot usando i vertici calcolati da `_pose_vertices`, permettendo di
+# evidenziare configurazioni iniziali, intermedie o finali nelle figure di tracking.
 def _draw_pose(ax: plt.Axes, pose: np.ndarray, label: str, color: str, *, fill: str, style: str = "-") -> None:
     length = 0.35
     patch = Polygon(
@@ -138,6 +151,8 @@ def _draw_pose(ax: plt.Axes, pose: np.ndarray, label: str, color: str, *, fill: 
     )
 
 
+# Genera la figura dedicata alla regolazione di postura, mostrando evoluzione della posa e degli errori fino al
+# raggiungimento della configurazione obiettivo.
 def _plot_posture(ax: plt.Axes, result: ExperimentResult) -> None:
     goal = np.asarray(result.spec.goal, dtype=float)
     start = np.asarray(result.state[0, :3], dtype=float)
@@ -155,6 +170,8 @@ def _plot_posture(ax: plt.Axes, result: ExperimentResult) -> None:
     ax.set_ylabel("y [m]")
 
 
+# Genera il confronto geometrico tra riferimento e traiettoria simulata per trajectory tracking o path following,
+# includendo le grandezze di errore più utili a valutare visivamente la qualità dell'inseguimento.
 def _plot_geometry(ax: plt.Axes, result: ExperimentResult) -> None:
     ax.plot(result.reference_pose[:, 0], result.reference_pose[:, 1], "--", color="black", label="riferimento")
     ax.plot(result.state[:, 0], result.state[:, 1], color=COLORS[result.spec.controller], label="robot")
@@ -165,12 +182,17 @@ def _plot_geometry(ax: plt.Axes, result: ExperimentResult) -> None:
     ax.set_ylabel("y [m]")
 
 
+# Centralizza il salvataggio delle figure: applica il layout finale, scrive il file nella cartella richiesta con il
+# DPI scelto e chiude la figura per evitare accumulo di risorse durante la generazione dell'intera campagna.
 def _save(fig: plt.Figure, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, bbox_inches="tight")
     plt.close(fig)
 
 
+# Seleziona dall'elenco degli esperimenti quelli richiesti per una specifica figura o confronto, li esegue con il
+# passo di simulazione indicato e restituisce i risultati indicizzati in modo da poterli riutilizzare nei plot
+# successivi.
 def _run_selected(dt: float) -> dict[str, ExperimentResult]:
     model = PlantParameters()
     nominal_plant = model
@@ -197,6 +219,8 @@ def _run_selected(dt: float) -> dict[str, ExperimentResult]:
     return results
 
 
+# Esegue e salva i confronti relativi ai controllori cinematici dell'uniciclo, organizzando le figure di postura,
+# trajectory tracking e path following necessarie alla parte cinematica della presentazione.
 def _kinematic_figures(results: dict[str, ExperimentResult], out: Path) -> None:
     names = {
         "approximate_linearization": "approx",
@@ -243,6 +267,8 @@ def _kinematic_figures(results: dict[str, ExperimentResult], out: Path) -> None:
         _save(fig, out / f"uni_pf_{names[method]}_errors.png")
 
 
+# Esegue gli esperimenti con i controllori dinamici e genera le figure che confrontano PD, computed torque e
+# backstepping, includendo i casi nominali e quelli con mismatch previsti dalla campagna.
 def _dynamic_figures(results: dict[str, ExperimentResult], out: Path) -> None:
     task_tokens = {
         "posture_control": "POSTURE",
@@ -288,6 +314,8 @@ def _dynamic_figures(results: dict[str, ExperimentResult], out: Path) -> None:
             _save(fig, out / f"uni_dyn_{names[controller]}_{error_index}_{suffix}_errori.png")
 
 
+# Esegue gli esperimenti di adaptive backstepping e produce i grafici dedicati sia alle prestazioni di tracking sia
+# alla convergenza delle stime dei parametri dinamici durante l'identificazione.
 def _adaptive_figures(result: ExperimentResult, out: Path) -> None:
     true_values = np.array(
         [result.spec.plant.mass, result.spec.plant.inertia, result.spec.plant.linear_drag, result.spec.plant.yaw_drag],
@@ -340,11 +368,15 @@ def _adaptive_figures(result: ExperimentResult, out: Path) -> None:
     _save(fig, out / "43_04_abs_07_mismatch_stime.png")
 
 
+# Invoca la generazione delle figure sui limiti del modello uniciclo applicato allo Scout Mini, cioè incompatibilità
+# dei vincoli laterali, rotazione sul posto e differenze tra modello ideale e plant con skid.
 def _limit_figures(out: Path, dt: float) -> None:
-    geometry = Geometry(wheelbase=0.452, track_width=0.450, wheel_radius=0.0825)
+    geometry = Geometry(wheelbase=0.452, track_width=0.450, wheel_radius=0.0875)
     save_model_limit_figures(out, 190, geometry, dt)
 
 
+# Orchestra l'intera produzione delle figure della presentazione: crea la cartella di output e richiama in sequenza le
+# sezioni cinematiche, dinamiche, adattative e di analisi dei limiti del modello.
 def generate(output_dir: str | Path, dt: float = 0.02) -> None:
     _style()
     out = Path(output_dir)
@@ -357,6 +389,8 @@ def generate(output_dir: str | Path, dt: float = 0.02) -> None:
     print("Uniciclo: generate 24 figure usate nella presentazione.")
 
 
+# Punto di ingresso dell'eseguibile `genera_risultati_presentazione`: legge gli argomenti da riga di comando,
+# determina cartella di output, passo di integrazione e DPI, quindi avvia `generate` per produrre tutte le figure.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Genera soltanto le figure dell'uniciclo usate nella presentazione.")
     parser.add_argument("--output-dir", default="results/figs")

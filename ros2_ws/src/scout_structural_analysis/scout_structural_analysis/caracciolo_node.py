@@ -7,6 +7,8 @@ from .caracciolo import analyse_caracciolo
 from .node_runner import run_analysis_node
 
 
+# Punto di ingresso dell'eseguibile ROS 2: inizializza rclpy, crea il nodo, esegue l'analisi una sola volta, distrugge
+# il nodo e chiude rclpy. Non avvia uno spin continuo perché il nodo è progettato come job one-shot.
 def main() -> None:
     run_analysis_node(
         node_name="analisi_strutturale_caracciolo",

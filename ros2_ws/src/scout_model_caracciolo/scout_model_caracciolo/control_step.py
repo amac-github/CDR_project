@@ -12,6 +12,9 @@ import numpy as np
 
 
 @dataclass(frozen=True)
+# Rappresenta l'uscita del controllore di feedback linearization sul modello dinamicamente esteso. Al posto delle
+# coppie contiene il vettore di ingresso virtuale della dinamica estesa, mantenendo comunque i riferimenti ruota e le
+# diagnostiche necessarie al simulatore e ai grafici.
 class CaraccioloExtendedFLControlStep:
     """Virtual input and wheel-speed reference for the extended FL plant."""
 
@@ -21,6 +24,9 @@ class CaraccioloExtendedFLControlStep:
 
 
 @dataclass(frozen=True)
+# Rappresenta l'uscita standard dei controllori Caracciolo che comandano direttamente il modello ridotto in coppia.
+# Contiene le due coppie equivalenti da applicare, i riferimenti di velocità delle quattro ruote e un dizionario di
+# diagnostica usato per salvare errori, segnali interni e informazioni del controllore.
 class CaraccioloTorqueControlStep:
     """Wheel torques and wheel-speed reference for the reduced plant."""
 

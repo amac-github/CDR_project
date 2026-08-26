@@ -22,6 +22,9 @@ from .references import PathFunction, ReferenceFunction, stationary_reference
 
 
 @dataclass(frozen=True)
+# Descrive completamente un esperimento da simulare: identifica task e controllori scelti, durata, condizioni
+# iniziali, riferimenti, eventuale mismatch del plant e disturbi. Viene passata alle funzioni di simulazione per
+# evitare configurazioni sparse nel codice.
 class ExperimentSpec:
     """Inputs required by one simulation shown in the presentation."""
 
@@ -49,6 +52,9 @@ class ExperimentSpec:
 
 
 @dataclass
+# Contiene l'intera storia temporale prodotta da un esperimento, inclusi stati, riferimenti, errori, comandi
+# cinematici e dinamici, saturazioni e stime adattative. È l'oggetto usato successivamente per grafici, metriche e
+# confronti tra controllori.
 class ExperimentResult:
     """Only the histories needed to draw the final slides."""
 
@@ -61,6 +67,8 @@ class ExperimentResult:
     gramian_eigenvalues: np.ndarray
 
 
+# Prealloca tutti gli array usati come log durante la simulazione con dimensioni coerenti con il numero di campioni.
+# In questo modo il ciclo numerico scrive direttamente nei buffer senza creare continuamente nuove strutture dati.
 def _empty_histories(size: int, state_dimension: int) -> dict[str, np.ndarray]:
     return {
         "state": np.zeros((size, state_dimension), dtype=float),
@@ -71,6 +79,9 @@ def _empty_histories(size: int, state_dimension: int) -> dict[str, np.ndarray]:
     }
 
 
+# Esegue un esperimento sul solo modello cinematico. Per ogni istante costruisce riferimento ed eventuale frame del
+# path, calcola l'errore, genera il comando [v, omega] con l'outer controller, integra la posa con RK4 e registra
+# tutte le grandezze necessarie all'analisi.
 def simulate_kinematic(
     spec: ExperimentSpec,
     dt: float,
@@ -114,6 +125,9 @@ def simulate_kinematic(
     return ExperimentResult(spec=spec, time=time, **data)
 
 
+# Costruisce le stime iniziali dei parametri per l'adaptive backstepping partendo dal modello nominale e applicando
+# gli scostamenti previsti dall'esperimento. Mantiene quindi separati i parametri realmente usati dal plant dalle
+# conoscenze iniziali del controllore adattativo.
 def _initial_estimates(spec: ExperimentSpec) -> AdaptiveEstimates:
     return AdaptiveEstimates(
         spec.initial_mass_estimate if spec.initial_mass_estimate is not None else 0.60 * spec.model.mass,
@@ -127,6 +141,9 @@ def _initial_estimates(spec: ExperimentSpec) -> AdaptiveEstimates:
     )
 
 
+# Esegue la simulazione completa del modello dinamico a cinque stati. A ogni passo calcola prima il comando cinematico
+# desiderato, ne ricava l'accelerazione virtuale, applica PD/computed torque/backstepping/adaptive backstepping per
+# ottenere forza e coppia, integra il plant con RK4 e aggiorna log, saturazioni e stime dei parametri.
 def simulate_dynamic(
     spec: ExperimentSpec,
     dt: float,

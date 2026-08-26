@@ -32,12 +32,16 @@ _EPS = 1.0e-10
 _TWO_PI = 2.0 * np.pi
 
 
+# Estrae un valore obbligatorio dai dati del path e segnala subito configurazioni incomplete, evitando che errori di
+# geometria emergano più avanti nel controllore.
 def _require(path_data: Mapping[str, Any], key: str, *, context: str) -> Any:
     if key not in path_data:
         raise KeyError(f"{context} requires path_data['{key}']")
     return path_data[key]
 
 
+# Sceglie la rappresentazione angolare equivalente più vicina a un valore di riferimento, mantenendo continuo
+# l'heading lungo il path quando attraversa ±π.
 def _unwrap_near(value: float, anchor: float, period: float = _TWO_PI) -> float:
     """Return the periodic representative of ``value`` closest to ``anchor``."""
     value = float(value)
@@ -46,6 +50,8 @@ def _unwrap_near(value: float, anchor: float, period: float = _TWO_PI) -> float:
     return float(value + period * np.round((float(anchor) - value) / period))
 
 
+# Raccoglie punto del path e sue derivate geometriche fino al terzo ordine, cioè le quantità necessarie per
+# tangente, curvatura e riferimenti differenziati.
 @dataclass(frozen=True)
 class PathGeometrySample:
     """Geometry of a parametric path at one continuous progress value."""
@@ -58,6 +64,8 @@ class PathGeometrySample:
     d3: np.ndarray
 
 
+# Rappresenta il risultato della proiezione del robot sul path: parametro di avanzamento, punto proiettato e
+# geometria locale riutilizzata dal controllore.
 @dataclass(frozen=True)
 class PathProjection:
     """Closest-point projection returned by :class:`ContinuousPathProjector`."""
@@ -68,27 +76,37 @@ class PathProjection:
     anchor_progress: float
     branch_locked: bool
 
+    # Restituisce il parametro di avanzamento associato alla proiezione corrente, usato per mantenere continuità e
+    # monotonia nel path following.
     @property
     def progress(self) -> float:
         return float(self.geometry.progress)
 
+    # Restituisce le coordinate cartesiane del punto del path su cui è stata proiettata la posizione corrente.
     @property
     def point(self) -> np.ndarray:
         return self.geometry.point
 
+    # Restituisce la prima derivata del path nel punto proiettato, da cui si ricava la direzione tangente locale.
     @property
     def d1(self) -> np.ndarray:
         return self.geometry.d1
 
+    # Restituisce la seconda derivata del path nel punto proiettato, necessaria per calcolare curvatura e variazione
+    # della tangente.
     @property
     def d2(self) -> np.ndarray:
         return self.geometry.d2
 
+    # Restituisce la terza derivata del path nel punto proiettato, usata quando servono derivate superiori della
+    # geometria di riferimento.
     @property
     def d3(self) -> np.ndarray:
         return self.geometry.d3
 
 
+# Raccoglie gli errori geometrici nel frame di Frenet, in particolare errore cross-track e disallineamento di
+# heading rispetto alla tangente del path.
 @dataclass(frozen=True)
 class FrenetErrors:
     """Signed errors in the local tangent/normal frame of the path."""
@@ -105,10 +123,14 @@ class FrenetErrors:
     progress: float
 
 
+# Determina il tipo di path descritto dai dati dello scenario, così le funzioni geometriche possono scegliere la
+# parametrizzazione corretta.
 def path_kind(path_data: Mapping[str, Any]) -> str:
     return str(_require(path_data, "path_kind", context="Path geometry")).strip().lower()
 
 
+# Valuta posizione e derivate del path al parametro assegnato e restituisce un campione geometrico coerente per
+# cerchio o figura a otto.
 def evaluate_path_geometry(path_data: Mapping[str, Any], progress: float) -> PathGeometrySample:
     """Evaluate the commanded path and its first three progress derivatives."""
     kind = path_kind(path_data)
@@ -152,6 +174,8 @@ def evaluate_path_geometry(path_data: Mapping[str, Any], progress: float) -> Pat
     raise ValueError(f"Unsupported path kind: {kind!r}")
 
 
+# Determina il verso di percorrenza locale del path, necessario per orientare correttamente tangente, heading di
+# riferimento e segno della velocità.
 def path_travel_direction(path_data: Mapping[str, Any]) -> float:
     """Direction in which the path tangent must be oriented for Frenet errors.
 
@@ -170,6 +194,8 @@ def path_travel_direction(path_data: Mapping[str, Any]) -> float:
     return 1.0
 
 
+# Mantiene una proiezione continua sul path tra campioni successivi, evitando salti verso rami geometricamente
+# vicini ma lontani lungo la parametrizzazione.
 class ContinuousPathProjector:
     """Stateful closest-point projector with continuous progress selection.
 
@@ -180,6 +206,8 @@ class ContinuousPathProjector:
     the projector is explicitly reset.
     """
 
+    # Inizializza `ContinuousPathProjector` memorizzando i parametri di costruzione () e preparando cache, guadagni
+    # o stato interno necessari ai passi successivi.
     def __init__(self) -> None:
         self._progress_hint: float | None = None
         self._last_query_point: np.ndarray | None = None
@@ -187,6 +215,8 @@ class ContinuousPathProjector:
         self._last_projection: PathProjection | None = None
 
 
+    # Azzera la memoria interna di `ContinuousPathProjector` prima di un nuovo esperimento, evitando che cache,
+    # progressi o stime del run precedente influenzino il successivo.
     def reset(self) -> None:
         self._progress_hint = None
         self._last_query_point = None
@@ -194,6 +224,8 @@ class ContinuousPathProjector:
         self._last_projection = None
 
 
+    # Costruisce una firma dei parametri geometrici del path per riconoscere quando cambia percorso e invalidare in
+    # modo sicuro la proiezione memorizzata.
     @staticmethod
     def _path_signature(path_data: Mapping[str, Any]) -> tuple[Any, ...]:
         kind = path_kind(path_data)
@@ -217,6 +249,8 @@ class ContinuousPathProjector:
             )
         return (kind,)
 
+    # Memorizza parametro e risultato dell'ultima proiezione, fornendo al passo successivo un punto iniziale
+    # coerente per la ricerca locale.
     def _cache_projection(
         self, point: np.ndarray, signature: tuple[Any, ...], projection: PathProjection
     ) -> PathProjection:
@@ -225,6 +259,8 @@ class ContinuousPathProjector:
         self._last_projection = projection
         return projection
 
+    # Proietta la posizione corrente sul path usando la proiezione precedente come vincolo di continuità e
+    # restituisce geometria e parametro del punto selezionato.
     def project(
         self,
         point: np.ndarray,
@@ -288,7 +324,17 @@ class ContinuousPathProjector:
         # A window strictly smaller than pi cannot contain both progress values
         # corresponding to the same geometric crossing point.
         samples = np.linspace(anchor - half_window, anchor + half_window, 721)
-        sample_points = np.vstack([evaluate_path_geometry(path_data, s).point for s in samples])
+        # The coarse branch search is evaluated in vector form. This is
+        # mathematically identical to calling evaluate_path_geometry() 721
+        # times, but avoids millions of Python-level function calls during a
+        # full path-following campaign at dt=5 ms.
+        a = float(_require(path_data, "a", context="Figure-eight projection"))
+        b = float(_require(path_data, "b", context="Figure-eight projection"))
+        x0 = float(_require(path_data, "x0", context="Figure-eight projection"))
+        y0 = float(_require(path_data, "y0", context="Figure-eight projection"))
+        sample_points = np.column_stack(
+            (x0 + a * np.sin(samples), y0 + 0.5 * b * np.sin(2.0 * samples))
+        )
         delta = sample_points - point[None, :]
         distances = np.einsum("ij,ij->i", delta, delta)
         progress = float(samples[int(np.argmin(distances))])
@@ -329,6 +375,8 @@ class ContinuousPathProjector:
         )
 
 
+# Calcola errore cross-track e heading error confrontando posa del rover e frame locale del punto proiettato sul
+# path.
 def compute_frenet_errors(
     controlled_point: np.ndarray,
     yaw: float,
@@ -368,6 +416,8 @@ def compute_frenet_errors(
     )
 
 
+# Converte proiezione ed errori di Frenet in segnali diagnostici numerici da salvare nei log e usare nei grafici del
+# path following.
 def frenet_diagnostics(
     errors: FrenetErrors,
     projection: PathProjection,

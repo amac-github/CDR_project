@@ -28,6 +28,8 @@ DYNAMIC_CONTROLLERS = (
 )
 
 
+# Costruisce l'elenco completo degli esperimenti utilizzati nella presentazione,
+# configurando task, controllori, condizioni iniziali, mismatch, disturbi e riferimenti.
 def build_experiment_specs(
     model: PlantParameters,
     nominal_plant: PlantParameters,

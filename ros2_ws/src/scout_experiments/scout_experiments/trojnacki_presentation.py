@@ -33,6 +33,8 @@ Array = np.ndarray
 CONTROLLERS = ("computed_torque", "backstepping", "adaptive_backstepping")
 
 
+# Raccoglie in una struttura tipizzata le grandezze `task, time, state, reference_pose, pose_error…` usate nella
+# campagna di simulazione e grafici Trojnacki, mantenendo coerenti dati e diagnostiche tra le diverse funzioni.
 @dataclass
 class SimulationLog:
     task: Task
@@ -47,6 +49,8 @@ class SimulationLog:
     parameter_estimate: Array
 
 
+# Esegue la simulazione prevista dalla campagna di simulazione e grafici Trojnacki, iterando nel tempo tra
+# riferimento, controllore e plant e registrando i segnali necessari all'analisi.
 def simulate(
     controller_name: str,
     task_name: str,
@@ -116,6 +120,8 @@ def simulate(
     )
 
 
+# Calcola le metriche finali dai log della simulazione, sintetizzando errori di tracking e altre grandezze usate per
+# confrontare i controllori.
 def final_metrics(log: SimulationLog) -> dict[str, float]:
     wheel_norm = np.linalg.norm(log.wheel_error, axis=1)
     current_norm = np.linalg.norm(log.current_error, axis=1)
@@ -140,6 +146,8 @@ def final_metrics(log: SimulationLog) -> dict[str, float]:
     }
 
 
+# Verifica automaticamente che il caso nominale soddisfi le soglie di prestazione attese e segnala risultati
+# incompatibili con la campagna.
 def validate_nominal(controller_name: str, logs: dict[str, SimulationLog]) -> None:
     """Validate convergence and tracking over the whole informative interval.
 
@@ -183,12 +191,16 @@ def validate_nominal(controller_name: str, logs: dict[str, SimulationLog]) -> No
             )
 
 
+# Salva la figura relativa a figure applicando layout e impostazioni grafiche della campagna e chiudendo la figura
+# dopo la scrittura.
 def save_figure(figure: plt.Figure, path: Path) -> None:
     figure.tight_layout()
     figure.savefig(path, dpi=200, bbox_inches="tight")
     plt.close(figure)
 
 
+# Genera il grafico relativo a nominal, selezionando dai risultati le serie necessarie e mantenendo stile, assi e
+# confronti coerenti con la campagna.
 def plot_nominal(controller_name: str, logs: dict[str, SimulationLog], output: Path) -> None:
     labels = {"posture": "postura", "trajectory8": "traiettoria a otto", "path8": "path a otto"}
     figure, axes = plt.subplots(1, 3, figsize=(13.8, 4.1))
@@ -264,25 +276,27 @@ def plot_nominal(controller_name: str, logs: dict[str, SimulationLog], output: P
     )
     save_figure(figure, output / f"troj_v8_{controller_name}_voltage_slip.png")
 
-    if controller_name == "adaptive_backstepping":
-        parameters = ControlModelParameters()
-        figure, axes = plt.subplots(2, 1, figsize=(9.5, 6.0), sharex=True)
-        for task_name in ("posture", "trajectory8", "path8"):
-            log = logs[task_name]
-            axes[0].plot(log.time, log.parameter_estimate[:, 0], label=labels[task_name])
-            axes[1].plot(log.time, log.parameter_estimate[:, 1], label=labels[task_name])
-        axes[0].axhline(parameters.resistance, linestyle="--", label="valore nominale")
-        axes[1].axhline(parameters.back_emf_gear, linestyle="--", label="valore nominale")
-        axes[0].set_ylabel("R [ohm]")
-        axes[1].set_ylabel("k_e n_d")
-        axes[1].set_xlabel("tempo [s]")
-        for axis in axes:
-            axis.grid(True, alpha=0.3)
-            axis.legend(fontsize=8)
-        figure.suptitle("Adaptive backstepping: stime nel caso nominale")
-        save_figure(figure, output / "troj_v8_adaptive_backstepping_estimates.png")
+    # if controller_name == "adaptive_backstepping":
+    #     parameters = ControlModelParameters()
+    #     figure, axes = plt.subplots(2, 1, figsize=(9.5, 6.0), sharex=True)
+    #     for task_name in ("posture", "trajectory8", "path8"):
+    #         log = logs[task_name]
+    #         axes[0].plot(log.time, log.parameter_estimate[:, 0], label=labels[task_name])
+    #         axes[1].plot(log.time, log.parameter_estimate[:, 1], label=labels[task_name])
+    #     axes[0].axhline(parameters.resistance, linestyle="--", label="valore nominale")
+    #     axes[1].axhline(parameters.back_emf_gear, linestyle="--", label="valore nominale")
+    #     axes[0].set_ylabel("R [ohm]")
+    #     axes[1].set_ylabel("k_e n_d")
+    #     axes[1].set_xlabel("tempo [s]")
+    #     for axis in axes:
+    #         axis.grid(True, alpha=0.3)
+    #         axis.legend(fontsize=8)
+    #     figure.suptitle("Adaptive backstepping: stime nel caso nominale")
+    #     save_figure(figure, output / "troj_v8_adaptive_backstepping_estimates.png")
 
 
+# Genera il grafico relativo a controller mismatch, selezionando dai risultati le serie necessarie e mantenendo
+# stile, assi e confronti coerenti con la campagna.
 def plot_controller_mismatch(controller_name: str, output: Path) -> None:
     nominal = ControlModelParameters()
     perturbed = nominal.with_electrical_parameters(
@@ -337,6 +351,8 @@ def plot_controller_mismatch(controller_name: str, output: Path) -> None:
     save_figure(figure, output / f"{prefix}_err.png")
 
 
+# Genera il grafico relativo a adaptive mismatch, selezionando dai risultati le serie necessarie e mantenendo stile,
+# assi e confronti coerenti con la campagna.
 def plot_adaptive_mismatch(output: Path) -> None:
     nominal = ControlModelParameters()
     perturbed = nominal.with_electrical_parameters(
@@ -383,6 +399,8 @@ def plot_adaptive_mismatch(output: Path) -> None:
     save_figure(figure, output / "troj_v8_adaptive_mismatch_estimates.png")
 
 
+# Genera il grafico relativo a persistent excitation identification, selezionando dai risultati le serie necessarie
+# e mantenendo stile, assi e confronti coerenti con la campagna.
 def plot_persistent_excitation_identification(output: Path) -> None:
     nominal = ControlModelParameters()
     true_parameters = nominal.with_electrical_parameters(
@@ -454,6 +472,8 @@ def plot_persistent_excitation_identification(output: Path) -> None:
     save_figure(figure, output / "troj_v8_adaptive_electrical_id_estimates.png")
 
 
+# Orchestra l'intera campagna di simulazione e grafici Trojnacki: esegue gli esperimenti previsti, valida i
+# risultati e produce le figure o i file finali.
 def generate_trojnacki(output_dir: str | Path, dt: float = 0.005) -> None:
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -474,6 +494,8 @@ def generate_trojnacki(output_dir: str | Path, dt: float = 0.005) -> None:
     plot_persistent_excitation_identification(output)
 
 
+# Punto di ingresso dell'eseguibile: interpreta gli argomenti da riga di comando e avvia la campagna di simulazione
+# e grafici Trojnacki producendo i file di risultato previsti.
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", default="results/figs")

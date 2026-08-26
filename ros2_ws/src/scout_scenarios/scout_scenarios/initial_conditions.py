@@ -17,6 +17,8 @@ from typing import Any, Mapping
 import numpy as np
 
 
+# Raccoglie posa e velocità iniziali comuni ai diversi modelli, così i confronti tra controllori partono dalla
+# stessa condizione fisica.
 @dataclass(frozen=True)
 class CommonInitialCondition:
     """Model-independent planar initial condition.
@@ -39,6 +41,8 @@ class CommonInitialCondition:
     a_x: float
     alpha_z: float
 
+    # Legge la modalità con cui interpretare una sezione della condizione iniziale, distinguendo valori assoluti da
+    # offset rispetto al riferimento.
     @staticmethod
     def _mode(value: Any, *, field: str) -> str:
         mode = str(value).strip().lower()
@@ -46,6 +50,8 @@ class CommonInitialCondition:
             raise ValueError(f"initial_condition.{field} must be 'absolute' or 'reference_offset'")
         return mode
 
+    # Costruisce la condizione iniziale a partire dal dizionario YAML, validando componenti di posa e velocità e
+    # applicando le convenzioni dichiarate.
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any] | None) -> "CommonInitialCondition | None":
         if raw is None:
@@ -77,6 +83,7 @@ class CommonInitialCondition:
             alpha_z=float(acceleration.get("alpha_z", 0.0)),
         )
 
+    # Converte la condizione iniziale nel formato di metadati usato dai generatori di path e dai model bridge.
     def as_path_data(self) -> dict[str, Any]:
         """Flatten the schema into reference metadata understood by both bridges."""
         return {
@@ -97,12 +104,16 @@ class CommonInitialCondition:
         }
 
 
+# Restituisce i metadati della condizione iniziale risolta, pronti per essere inseriti nel campione di riferimento
+# dello scenario.
 def initial_condition_path_data(params: Mapping[str, Any]) -> dict[str, Any]:
     """Return flattened common-initial-condition metadata for one scenario."""
     condition = CommonInitialCondition.from_mapping(params.get("initial_condition"))
     return {} if condition is None else condition.as_path_data()
 
 
+# Combina riferimento iniziale e configurazione YAML per ottenere posa e velocità iniziali effettive, applicando
+# correttamente valori assoluti o offset.
 def resolve_common_initial_condition(reference: Any, path_data: Mapping[str, Any]) -> dict[str, Any] | None:
     """Resolve flattened metadata to an absolute pose/body/acceleration state."""
     enabled = float(path_data.get("initial_condition_enabled", 0.0)) > 0.5

@@ -5,16 +5,18 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-OUT_DIR="$ROOT/results/figs"
+RESULTS="$ROOT/results"
+FIGS="$RESULTS/figs"
 
-rm -rf "$ROOT/results"
-mkdir -p "$OUT_DIR"
+rm -rf "$RESULTS"
+mkdir -p "$FIGS"
 
-bash "$ROOT/run_uniciclo.sh" "$OUT_DIR"
-bash "$ROOT/run_caracciolo.sh" "$OUT_DIR"
-bash "$ROOT/run_trojnacki.sh" "$OUT_DIR"
+bash "$ROOT/run_uniciclo.sh" "$FIGS"
+bash "$ROOT/run_caracciolo.sh" "$FIGS"
+bash "$ROOT/run_trojnacki.sh" "$FIGS"
 bash "$ROOT/run_structural_analysis.sh"
+bash "$ROOT/final_comparison.sh" "$FIGS"
 
 echo
-echo "Figure generate in: $OUT_DIR"
-echo "Analisi strutturale: $ROOT/results/analisi_strutturale.md"
+echo "Figure generate in: $FIGS"
+echo "Analisi strutturale: $RESULTS/analisi_strutturale.md"

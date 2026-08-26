@@ -16,11 +16,18 @@ Array = np.ndarray
 VectorField = Callable[[Array], Array]
 
 
+# Esegue l'analisi strutturale del modello Caracciolo nel punto operativo scelto: costruisce il drift del sistema
+# ridotto, valuta la distribuzione di accessibilità, la raggiungibilità della linearizzazione variazionale e
+# l'osservabilità locale dell'output di look-ahead, quindi raccoglie ranghi, matrici e conclusioni nel risultato
+# finale.
 def analyse_caracciolo() -> dict[str, object]:
     """Compute nonlinear accessibility and local trajectory controllability."""
     d0 = float(load_config().physical.d0)
 
     # x=[X,Y,theta,eta1,eta2,xi], u=[u1,u2], with xi_dot=u1 and eta2_dot=u2.
+    # Restituisce il campo vettoriale autonomo del modello ridotto Caracciolo, cioè la derivata dello stato con
+    # ingressi posti a zero. Viene usato come f(x) per generare parentesi di Lie, linearizzazione variazionale e
+    # derivate di Lie dell'output.
     def drift(x: Array) -> Array:
         theta, eta1, eta2, xi = x[2], x[3], x[4], x[5]
         return np.array(
@@ -48,6 +55,9 @@ def analyse_caracciolo() -> dict[str, object]:
     # "bad bracket" in the sufficient STLC criterion of rob2, Sec. 7.4.
     bad_mixed = lie_bracket(g1, ad3_g2)
 
+    # Costruisce la distribuzione di accessibilità non lineare partendo dai campi di ingresso e aggiungendo le
+    # parentesi di Lie con il drift. Il rango della matrice ottenuta indica quante direzioni dello spazio di stato
+    # possono essere generate localmente dagli ingressi.
     def accessibility(state: Array) -> tuple[int, list[int]]:
         blocks = [
             np.column_stack((g1(state), g2(state))),
@@ -58,20 +68,33 @@ def analyse_caracciolo() -> dict[str, object]:
         progression = rank_progression(blocks)
         return progression[-1], progression
 
+    # Linearizza localmente la dinamica lungo il punto operativo e costruisce la matrice di raggiungibilità del
+    # sistema variazionale. Questo test affianca l'analisi non lineare di accessibilità con una verifica locale sul
+    # modello linearizzato.
     def variational_reachability(state: Array) -> tuple[int, list[int]]:
         A = finite_jacobian(drift, state)
         progression = rank_progression(reachability_blocks(A, B, 5))
         return progression[-1], progression
 
+    # Calcola l'output osservato del modello, cioè il punto di look-ahead associato alla posa del rover. Le sue
+    # derivate di Lie vengono poi usate per costruire la mappa di osservabilità locale.
     def output(x: Array) -> Array:
         return x[:3]
 
+    # Calcola la prima derivata di Lie dell'output lungo il drift, equivalente alla velocità dell'output quando gli
+    # ingressi sono nulli. Serve come secondo livello della catena usata nel test di osservabilità.
     def first_lie(x: Array) -> Array:
         return finite_jacobian(output, x) @ drift(x)
 
+    # Calcola la seconda derivata di Lie dell'output lungo il drift, aggiungendo ulteriore dipendenza dallo stato alla
+    # mappa di osservabilità. Questa quantità aiuta a verificare se gli stati non direttamente presenti nell'output
+    # diventano ricostruibili tramite la dinamica.
     def second_lie(x: Array) -> Array:
         return finite_jacobian(first_lie, x) @ drift(x)
 
+    # Costruisce la matrice di osservabilità locale impilando i Jacobiani dell'output e delle sue derivate di Lie
+    # rispetto allo stato. Il rango risultante stabilisce se, nel punto analizzato, lo stato ridotto può essere
+    # ricostruito localmente dalle misure dell'output.
     def observability(state: Array) -> int:
         codistribution = np.vstack(
             (

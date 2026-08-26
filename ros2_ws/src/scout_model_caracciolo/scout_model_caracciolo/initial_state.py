@@ -12,6 +12,9 @@ import numpy as np
 
 
 @dataclass(frozen=True)
+# Raccoglie in forma esplicita i dati iniziali comuni ai diversi modelli Caracciolo: posa, velocità del corpo e
+# grandezze derivate dal riferimento. Serve come rappresentazione intermedia prima di costruire lo stato ridotto o
+# quello esteso.
 class CaraccioloInitialStateData:
     name: str
     pose: np.ndarray
@@ -21,6 +24,9 @@ class CaraccioloInitialStateData:
     requested_body: np.ndarray
 
 
+# Recupera da una struttura di riferimento una grandezza vettoriale opzionale, verificandone dimensione e tipo e
+# usando un valore di default quando non è disponibile. Evita quindi duplicazioni nella lettura robusta delle
+# condizioni iniziali.
 def _resolve_vector(
     *,
     mode: str,
@@ -36,6 +42,9 @@ def _resolve_vector(
     raise ValueError(f"unsupported common initial-condition mode for {field}: {mode!r}")
 
 
+# Estrae dal riferimento iniziale tutte le grandezze necessarie a inizializzare coerentemente i modelli Caracciolo.
+# Costruisce una `CaraccioloInitialStateData` comune, così bridge ridotto ed esteso partono dalle stesse condizioni
+# fisiche e differiscono solo nella successiva conversione nel proprio stato.
 def common_initial_state_from_reference(
     reference: Any,
     path_data: Mapping[str, Any],

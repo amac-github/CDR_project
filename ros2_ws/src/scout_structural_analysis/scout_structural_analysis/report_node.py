@@ -17,14 +17,20 @@ EXPECTED_MODELS = (
 )
 
 
+# Estrae da una sezione del risultato il valore di rango già calcolato, gestendo in modo uniforme la struttura dei
+# dizionari usati dalle diverse analisi prima di inserirlo nel report.
 def _rank(value: int, dimension: int) -> str:
     return f"{int(value)}/{dimension}"
 
 
+# Converte un valore booleano in una risposta testuale sintetica 'yes'/'no', usata per rendere leggibili nel report le
+# conclusioni qualitative dei test strutturali.
 def _yes_no(value: object) -> str:
     return "si" if bool(value) else "no"
 
 
+# Costruisce il blocco Markdown relativo a un singolo modello, combinando nome, ranghi, proprietà verificate e note
+# contenute nel risultato dell'analisi in una sezione pronta da concatenare al report finale.
 def _section(result: dict[str, object], source_file: Path) -> list[str]:
     dimension = int(result["n_stati"])
     lines = [
@@ -62,6 +68,9 @@ def _section(result: dict[str, object], source_file: Path) -> list[str]:
     return lines
 
 
+# Aggrega i risultati di uniciclo, Caracciolo e Trojnacki in un unico testo Markdown. Richiama `_section` per ciascun
+# modello e organizza le conclusioni in una struttura omogenea, così le tre analisi possono essere confrontate nello
+# stesso documento.
 def build_report(input_files: list[Path]) -> str:
     """Build Markdown exclusively from the three JSON payloads."""
     results = [load_analysis_result(path) for path in input_files]
@@ -82,6 +91,9 @@ def build_report(input_files: list[Path]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+# Punto di ingresso del nodo ROS 2 one-shot che genera il report: legge i file JSON prodotti dalle analisi, costruisce
+# il Markdown con `build_report`, salva il documento nella destinazione prevista e chiude correttamente il runtime ROS
+# 2.
 def main() -> None:
     import rclpy
     from rclpy.node import Node
